@@ -28,9 +28,9 @@ const Sync = (() => {
   }
   const structOf = nbs => nbs.map(n => ({ id: n.id, name: n.name, color: n.color, sections: n.sections.map(s => ({ id: s.id, name: s.name, color: s.color, lvl: s.lvl || 0, lock: s.lock || '', pages: s.pages.map(p => typeof p === 'string' ? p : p.id) })) }));
   function localRows() {
-    const rows = new Map(), struct = { notebooks: structOf(state.notebooks) };
+    const rows = new Map(), struct = { notebooks: structOf(own()) };
     rows.set('struct', { kind: 'struct', status: 'live', h: fnv(JSON.stringify(struct)), body: () => struct });
-    for (const { sec, page } of allPages()) rows.set(page.id, { kind: 'page', status: 'live', h: 'L' + pageHash(page) + sec.id, body: () => ({ secId: sec.id, page }) });
+    for (const { nb, sec, page } of allPages()) if (!nb.shared) rows.set(page.id, { kind: 'page', status: 'live', h: 'L' + pageHash(page) + sec.id, body: () => ({ secId: sec.id, page }) });
     for (const t of state.trash) if (!rows.has(t.page.id)) rows.set(t.page.id, { kind: 'page', status: 'trash', h: 'T' + pageHash(t.page) + t.at, body: () => ({ secId: t.secId, where: t.where, at: t.at, page: t.page }) });
     return rows;
   }
@@ -69,14 +69,17 @@ const Sync = (() => {
   }
 
   // ---------- Remote → lokal ----------
+  // Geteilte Notizbücher (nb.shared) synchronisiert share.js – hier nur die eigenen.
+  const own = () => state.notebooks.filter(n => !n.shared);
+  const findOwn = id => { for (const n of own()) for (const s of n.sections) for (const p of s.pages) if (p.id === id) return { nb: n, sec: s, page: p }; return null; };
   const mkLocalPage = p => { const q = Object.assign(mkPage(''), p, { blocks: Array.isArray(p.blocks) ? p.blocks : [], strokes: Array.isArray(p.strokes) ? p.strokes : [] }); q.blocks.forEach(b => b.html = sanitize(String(b.html || ''))); return q; };
   function findSec(nbs, id) { for (const n of nbs) for (const s of n.sections) if (s.id === id) return s; return null; }
   function removeEverywhere(id) {
-    for (const n of state.notebooks) for (const s of n.sections) { const i = s.pages.findIndex(p => p.id === id); if (i >= 0) s.pages.splice(i, 1); }
+    for (const n of own()) for (const s of n.sections) { const i = s.pages.findIndex(p => p.id === id); if (i >= 0) s.pages.splice(i, 1); }
     state.trash = state.trash.filter(t => t.page.id !== id);
   }
   function applyStruct(st, union) {
-    const old = state.notebooks, where = new Map(), used = new Set();
+    const old = own(), where = new Map(), used = new Set();
     for (const n of old) for (const s of n.sections) for (const p of s.pages) where.set(p.id, { page: p, secId: s.id });
     const nbs = (st.notebooks || []).map(n => {
       const on = old.find(o => o.id === n.id);
@@ -93,10 +96,10 @@ const Sync = (() => {
     if (!nbs.length) nbs.push(mkNotebook('Mein Notizbuch'));
     for (const n of nbs) if (!n.sections.length) n.sections.push(mkSection('Allgemein', n.color));
     for (const [pid, x] of where) if (!used.has(pid)) (findSec(nbs, x.secId) || nbs[0].sections[0]).pages.push(x.page);
-    state.notebooks = nbs;
+    state.notebooks = [...nbs, ...state.notebooks.filter(n => n.shared)];
   }
   function applyPage(r) {
-    const loc = findPage(r.id);
+    const loc = findOwn(r.id);
     if (r.status === 'gone' || !r.body?.page) return removeEverywhere(r.id);
     const page = mkLocalPage(r.body.page); page.id = r.id;
     if (r.status === 'trash') {
@@ -106,7 +109,7 @@ const Sync = (() => {
     }
     if (loc) { loc.sec.pages[loc.sec.pages.indexOf(loc.page)] = page; return; }
     removeEverywhere(r.id);
-    (findSec(state.notebooks, r.body.secId) || state.notebooks[0].sections[0]).pages.push(page);
+    (findSec(own(), r.body.secId) || own()[0].sections[0]).pages.push(page);
   }
 
   async function pull({ first = false, union = false } = {}) {
@@ -125,13 +128,13 @@ const Sync = (() => {
         if (r.kind === 'struct') { accepted.push(r); continue; } // Struktur wird immer zusammengeführt
         if (d && d.h !== 'gone' && r.status === 'live' && r.body?.page) {
           // Echter Konflikt: Seite wurde hier UND auf einem anderen Gerät geändert → beide Versionen behalten
-          const loc = findPage(r.id);
+          const loc = findOwn(r.id);
           if (loc && contentKey(loc.page) !== contentKey(r.body.page)) {
             if (d.rev > r.rev) { copies.push({ src: r.body.page, after: r.id }); meta.base[r.id] = { h: '-', rev: r.rev, status: r.status, kind: r.kind }; continue; }
             copies.push({ src: JSON.parse(JSON.stringify(loc.page)), after: r.id });
           }
         } else if (d && d.rev > r.rev) { meta.base[r.id] = { h: '-', rev: r.rev, status: r.status, kind: r.kind }; continue; }
-        if (first && r.kind === 'page' && r.status === 'live') { const loc = findPage(r.id); if (loc && loc.page.updated > (r.body?.page?.updated || 0)) continue; }
+        if (first && r.kind === 'page' && r.status === 'live') { const loc = findOwn(r.id); if (loc && loc.page.updated > (r.body?.page?.updated || 0)) continue; }
         accepted.push(r);
       }
       if (rows.length < PAGE_SIZE) break;
@@ -144,14 +147,14 @@ const Sync = (() => {
     let target = null;
     if (st?.body) {
       const remote = structOf(st.body.notebooks || []);
-      target = { notebooks: meta.dirty.struct && meta.baseStruct ? mergeStruct(meta.baseStruct, structOf(state.notebooks), remote) : remote };
+      target = { notebooks: meta.dirty.struct && meta.baseStruct ? mergeStruct(meta.baseStruct, structOf(own()), remote) : remote };
       applyStruct(target, union);
     }
     for (const r of accepted) if (r.kind === 'page') applyPage(r);
     if (target) applyStruct(target, union); // zweiter Durchlauf: jetzt sind alle neuen Seiten da → richtige Reihenfolge
     for (const c of copies) {
       const p = mkLocalPage(c.src); p.id = uid(); p.title = (p.title || 'Unbenannte Seite') + ' (Konflikt)'; p.updated = Date.now();
-      const loc = findPage(c.after), sec = loc ? loc.sec : state.notebooks[0].sections[0];
+      const loc = findOwn(c.after), sec = loc ? loc.sec : own()[0].sections[0];
       sec.pages.splice(loc ? sec.pages.indexOf(loc.page) + 1 : sec.pages.length, 0, p);
       toast(`Bearbeitungskonflikt bei „${c.src.title || 'Unbenannte Seite'}“ – beide Versionen wurden behalten.`);
     }
@@ -216,7 +219,7 @@ const Sync = (() => {
 
   // ---------- Erster Abgleich auf einem Gerät ----------
   const isPristine = () => {
-    const ps = [...allPages()];
+    const ps = [...allPages()].filter(x => !x.nb.shared);
     return !state.trash.length && ps.length === 1 && ps[0].page.title === 'Willkommen bei Notizwerk' && ps[0].page.updated === ps[0].page.created;
   };
   function choose() {
@@ -238,10 +241,10 @@ const Sync = (() => {
       if (!mode) { setStatus('wait'); return false; }
       if (mode === 'cloud') {
         if (!isPristine()) download(`notizwerk-geraet-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(state), 'application/json');
-        state.notebooks = []; state.trash = [];
+        state.notebooks = state.notebooks.filter(n => n.shared); state.trash = [];
       }
       await pull({ first: true, union: mode === 'merge' });
-      if (!state.notebooks.length) state.notebooks.push(mkNotebook('Mein Notizbuch'));
+      if (!own().length) state.notebooks.unshift(mkNotebook('Mein Notizbuch'));
     }
     meta.synced = true; await saveMeta();
     await push(); render(); Hist.reset(); await DB.set('state', state);
@@ -346,14 +349,14 @@ const Sync = (() => {
 
   // Dateianhänge und Tonaufnahmen liegen im privaten Speicher "nw-files", im Ordner des eigenen Kontos.
   // file(id, blob) lädt hoch, file(id) lädt herunter. null = nicht angemeldet bzw. Datei nicht vorhanden.
-  async function file(id, blob) {
+  async function file(id, blob, folder) {
     if (!configured() || !loggedIn()) return null;
     await ensureToken();
     let user = meta.session.id;
     if (!user) try { user = JSON.parse(atob(meta.session.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch { return null; }
     const c = conf(), headers = { apikey: c.key, Authorization: 'Bearer ' + meta.session.access };
     if (blob) Object.assign(headers, { 'Content-Type': blob.type || 'application/octet-stream', 'x-upsert': 'true' });
-    const r = await fetch(`${c.url}/storage/v1/object/nw-files/${user}/${id}`, { method: blob ? 'POST' : 'GET', headers, body: blob || undefined });
+    const r = await fetch(`${c.url}/storage/v1/object/nw-files/${folder || user}/${id}`, { method: blob ? 'POST' : 'GET', headers, body: blob || undefined });
     if (!r.ok) { if (!blob && (r.status === 404 || r.status === 400)) return null; throw new Error('Speicher: HTTP ' + r.status); }
     return blob ? true : await r.blob();
   }
@@ -373,5 +376,15 @@ const Sync = (() => {
     addEventListener('online', () => sync());
     addEventListener('offline', () => setStatus('offline'));
   }
-  return { start, sync, changed, dialog, file, fn, get loggedIn() { return loggedIn(); }, get status() { return status; } };
+  async function session() { // für share.js: gültiges Token und Konto-ID
+    if (!configured() || !loggedIn()) return null;
+    await ensureToken();
+    let id = meta.session.id;
+    if (!id) try { id = JSON.parse(atob(meta.session.access.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub; } catch { }
+    return { token: meta.session.access, id, email: meta.session.email };
+  }
+  async function login(email, password) { // für Einladungen
+    setSession(await authCall('token?grant_type=password', { email, password })); meta.synced = false; await saveMeta(); sync();
+  }
+  return { start, sync, changed, dialog, file, fn, call, session, login, conf, get loggedIn() { return loggedIn(); }, get status() { return status; } };
 })();

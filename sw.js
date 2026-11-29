@@ -1,6 +1,6 @@
 // Offline-Unterstützung: App-Dateien werden zwischengespeichert, Netzwerk hat Vorrang.
-const CACHE = 'notizwerk-v14';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'extras.js', 'sync.js', 'config.js', 'icon.svg', 'icon-180.png', 'manifest.webmanifest'];
+const CACHE = 'notizwerk-v15';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'extras.js', 'sync.js', 'share.js', 'config.js', 'icon.svg', 'icon-180.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'notizwerk-libs').map(k => caches.delete(k)))).then(() => self.clients.claim())));

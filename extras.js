@@ -59,7 +59,7 @@ const Hist = (() => {
   };
 })();
 function pageLeaving() { Hist.leave(); }
-function pageShown() { setSel(null); Hist.enter(); }
+function pageShown() { setSel(null); Hist.enter(); if (typeof Share !== 'undefined') Share.page(); }
 
 // ---------- Versionsverlauf (pro Gerät) ----------
 // Bevor eine Seite geändert wird, wird ihr alter Stand aufgehoben – höchstens alle 10 Minuten einer.
@@ -133,7 +133,7 @@ async function insertPdf(file) {
   try {
     await pdfLib();
     const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, n = pdf.numPages, W = 720, id = uid();
-    await DB.set('att:' + id, { name: file.name, type: 'application/pdf', size: file.size, blob: file });
+    await DB.set('att:' + id, { name: file.name, type: 'application/pdf', size: file.size, blob: file, book: Share.bookFolder() });
     pdfs.set(id, Promise.resolve(pdf));
     const page = pageOf(); if (!page.title) page.title = file.name.replace(/\.pdf$/i, '');
     let y = 24;
@@ -259,8 +259,16 @@ const Drive = (() => {
 })();
 // Ablage: Google Drive, wenn verbunden – sonst der Supabase-Speicher (bis 50 MB je Datei).
 const Store = {
-  async put(id, blob, name) { if (Drive.on()) return Drive.put(id, blob, name); return blob.size > Files.MAX ? true : Sync.file(id, blob); },
-  async get(id) { let b = null; if (Drive.on()) b = await Drive.get(id).catch(e => (console.warn(e), null)); return b || Sync.file(id); }
+  async put(id, blob, name, book) {
+    if (book) return blob.size > Files.MAX ? true : Sync.file(id, blob, 'book/' + book);
+    if (Drive.on()) return Drive.put(id, blob, name); return blob.size > Files.MAX ? true : Sync.file(id, blob);
+  },
+  async get(id) {
+    let b = null; if (Drive.on()) b = await Drive.get(id).catch(e => (console.warn(e), null));
+    b = b || await Sync.file(id).catch(() => null);
+    if (!b && typeof Share !== 'undefined') for (const f of Share.folders()) { b = await Sync.file(id, undefined, 'book/' + f).catch(() => null); if (b) break; }
+    return b;
+  }
 };
 
 // ---------- Ausgelagerte Bilder und PDF-Seiten anzeigen ----------
@@ -313,12 +321,13 @@ async function shrink(file, px, q) { // längste Seite auf px, WebP – Safari k
 }
 // Mit Drive wird das Bild in der gewählten Qualität abgelegt (orig = die eingefügte Datei), ohne Drive die verkleinerte Fassung in der Notiz.
 async function imgHtml(dataUrl, orig) {
-  if (!Drive.on()) return `<img src="${dataUrl}">`;
-  const keep = orig && /^image\/(png|jpe?g|gif|webp)$/.test(orig.type), Q = IMGQ[imgQ()];
+  const book = Share.bookFolder();
+  if (!Drive.on() && !book) return `<img src="${dataUrl}">`;
+  const keep = orig && /^image\/(png|jpe?g|gif|webp)$/.test(orig.type), Q = IMGQ[book && imgQ() === 'orig' ? 'high' : imgQ()];
   const blob = keep ? (Q.px && orig.type !== 'image/gif' ? await shrink(orig, Q.px, Q.q) : orig) : await (await fetch(dataUrl)).blob(), im = new Image(); im.src = dataUrl; await im.decode();
   const base = keep && orig.name ? orig.name.replace(/\.[^.]+$/, '') : 'Bild ' + fmtDate(Date.now()).replace(/[.:]/g, '-');
   const name = base + '.' + ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/png': 'png', 'image/gif': 'gif' }[blob.type] || 'jpg');
-  const id = uid(); await DB.set('att:' + id, { name, type: blob.type, size: blob.size, blob });
+  const id = uid(); await DB.set('att:' + id, { name, type: blob.type, size: blob.size, blob, book });
   Files.queue(id, blob.size);
   return `<img data-att="${id}" data-ar="${r2(im.width / im.height)}">`;
 }
@@ -342,7 +351,7 @@ const Files = {
       }
       for (const id of (await DB.get('att-pending')) || []) {
         const r = await DB.get('att:' + id);
-        if (r?.blob && !await Store.put(id, r.blob, r.name)) break;
+        if (r?.blob && !await Store.put(id, r.blob, r.name, r.book)) break;
         await DB.set('att-pending', ((await DB.get('att-pending')) || []).filter(x => x !== id));
       }
     } catch (e) { console.warn('Anhang-Upload:', e); }
@@ -366,7 +375,8 @@ async function addFiles(files, put = placer()) {
     if (f.size > 300e6) { toast(`„${f.name}“ ist zu groß (höchstens 300 MB).`); continue; }
     const head = `„${f.name}“ (${fmtSize(f.size)}) einfügen`, local = f.size > Files.MAX && !Drive.on() ? ' Über 50 MB: bleibt ohne Google Drive nur auf diesem Gerät.' : '';
     let how = 'att';
-    const drive = Drive.on(), where = drive ? ' Gespeichert wird die Datei in deinem Google Drive (Ordner „Notizwerk“).' : ' Gespeichert wird die Datei im Notizwerk-Speicher (Supabase).';
+    const shared = Share.bookFolder(), drive = Drive.on() && !shared;
+    const where = shared ? ' Gespeichert wird die Datei im gemeinsamen Notizwerk-Speicher, damit alle Mitglieder sie sehen.' : drive ? ' Gespeichert wird die Datei in deinem Google Drive (Ordner „Notizwerk“).' : ' Gespeichert wird die Datei im Notizwerk-Speicher (Supabase).';
     if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) how = await pick(head, [
       { k: 'print', label: 'Als Ausdruck', text: 'Jede Seite ist auf der Notizseite zu sehen. Du kannst darauf schreiben, der Text ist durchsuchbar.' + where + local },
       { k: 'att', label: 'Nur als Link', text: 'In der Notiz steht ein kleiner Eintrag, das PDF öffnet sich beim Antippen.' + where + local }]);
@@ -379,7 +389,7 @@ async function addFiles(files, put = placer()) {
     if (how === 'print') { await insertPdf(f); continue; }
     if (how === 'img') { await insertImage(f); continue; }
     const id = uid();
-    try { await DB.set('att:' + id, { name: f.name, type: f.type, size: f.size, blob: f }); } catch { toast('Die Datei konnte nicht gespeichert werden.'); continue; }
+    try { await DB.set('att:' + id, { name: f.name, type: f.type, size: f.size, blob: f, book: Share.bookFolder() }); } catch { toast('Die Datei konnte nicht gespeichert werden.'); continue; }
     put(attHtml(id, `📎 ${f.name} (${fmtSize(f.size)})`)); Files.queue(id, f.size);
   }
 }
@@ -395,7 +405,7 @@ async function toggleRecording(b) {
   mr.onstop = async () => {
     clearInterval(rec.tick); rec = null; stream.getTracks().forEach(t => t.stop()); b.textContent = '● Aufnahme'; b.classList.remove('on');
     const blob = new Blob(chunks, { type: mr.mimeType || 'audio/mp4' }), id = uid(), secs = Math.round((Date.now() - t0) / 1000);
-    try { await DB.set('att:' + id, { name: `Aufnahme ${fmtDate(t0)}`, audio: true, type: blob.type, size: blob.size, blob }); } catch { return toast('Die Aufnahme konnte nicht gespeichert werden.'); }
+    try { await DB.set('att:' + id, { name: `Aufnahme ${fmtDate(t0)}`, audio: true, type: blob.type, size: blob.size, blob, book: Share.bookFolder() }); } catch { return toast('Die Aufnahme konnte nicht gespeichert werden.'); }
     placer()(attHtml(id, `🎙 Aufnahme ${fmtDate(t0)} · ${mm(secs)}`)); Files.queue(id, blob.size);
   };
   mr.start(5000); b.classList.add('on');
@@ -490,7 +500,7 @@ function secExtra(s) {
     { label: 'Abschnitt abfragen', fn: () => { if (s !== secOf()) selectSection(s.id); quiz(s); } },
     !s.lvl && i > 0 && { label: 'Zum Unterabschnitt machen →', fn: () => setLvl(1) },
     !!s.lvl && { label: '← Höher stufen', fn: () => setLvl(0) },
-    !s.lock && { label: 'Mit Passwort sperren …', fn: async () => {
+    !s.lock && !nbOf().shared && { label: 'Mit Passwort sperren …', fn: async () => {
       if (!crypto?.subtle) return toast('Die Sperre braucht eine sichere Verbindung (https).');
       const pw = await ask('Neues Passwort für diesen Abschnitt', '', 'Weiter', 'password'); if (!pw) return;
       if (await ask('Passwort wiederholen', '', 'Sperren', 'password') !== pw) return toast('Die Passwörter stimmen nicht überein.');

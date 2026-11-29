@@ -46,7 +46,7 @@ const DB = {
   }
 };
 let saveT = null;
-function save() { Hist.mark(); $('#saveState').textContent = 'Speichert …'; clearTimeout(saveT); saveT = setTimeout(flush, 400); }
+function save() { Hist.mark(); if (typeof Share !== 'undefined') Share.local(); $('#saveState').textContent = 'Speichert …'; clearTimeout(saveT); saveT = setTimeout(flush, 400); }
 async function flush() {
   clearTimeout(saveT); saveT = null;
   try { await DB.set('state', state); $('#saveState').textContent = 'Gespeichert'; if (typeof Sync !== 'undefined') Sync.changed(); }
@@ -236,7 +236,7 @@ function renderNav() {
   ensure();
   const nb = nbOf(), sec = secOf(), page = pageOf();
   $('#nbLabel').textContent = nb.name; $('#nbLabel').parentElement.title = `In allen Notizen suchen (⌘K) · ${nb.name}`;
-  $('#nbBtn').innerHTML = `<span class="dot" style="background:${esc(nb.color)}"></span><b>${esc(nb.name)}</b><span>▾</span>`;
+  $('#nbBtn').innerHTML = `<span class="dot" style="background:${esc(nb.color)}"></span><b>${nb.shared ? '👥 ' : ''}${esc(nb.name)}</b><span>▾</span>`;
   $('#sections').innerHTML = nb.sections.map(s => `<div class="sec lvl${s.lvl || 0}${s.id === sec.id ? ' on' : ''}" draggable="true" data-id="${s.id}" style="--c:${esc(s.color)}" title="${esc(s.name)}">${s.lock ? (isLocked(s) ? '🔒 ' : '🔓 ') : ''}${esc(s.name)}${MORE}</div>`).join('');
   $('#pages').innerHTML = isLocked(sec) ? '<div class="pglock">🔒 Gesperrt</div>' : sec.pages.map(p => {
     const prev = pageText(p).slice(0, 70);
@@ -294,6 +294,7 @@ async function deleteSection(id) {
 }
 async function deleteNotebook() {
   const nb = nbOf();
+  if (nb.shared) return Share.dialog(nb); // gemeinsames Notizbuch: löschen bzw. verlassen dort
   if (!await confirmBox(`Notizbuch „${nb.name}“ löschen?`, 'Alle Seiten landen im Papierkorb und lassen sich wiederherstellen.')) return;
   for (const s of nb.sections) s.pages.forEach(p => trashPage(s, nb, p));
   state.notebooks.splice(state.notebooks.indexOf(nb), 1); if (!state.notebooks.length) state.notebooks.push(mkNotebook('Mein Notizbuch'));
@@ -315,11 +316,12 @@ $('#nbBtn').onclick = e => {
   const nb = nbOf(), anchor = e.currentTarget;
   menu(anchor, [
     { head: 'Notizbuch wechseln' },
-    ...state.notebooks.map(n => ({ label: n.name, checked: n.id === nb.id, fn: () => selectNotebook(n.id) })),
+    ...state.notebooks.map(n => ({ label: (n.shared ? '👥 ' : '') + n.name, checked: n.id === nb.id, fn: () => selectNotebook(n.id) })),
     { label: '+ Neues Notizbuch', fn: async () => { const name = await ask('Name des Notizbuchs', '', 'Anlegen'); if (!name) return; const n = mkNotebook(name, COLORS[state.notebooks.length % COLORS.length]); state.notebooks.push(n); selectNotebook(n.id); } },
     '-',
     { head: `„${nb.name}“` },
     { label: 'Umbenennen', fn: async () => { const name = await ask('Notizbuch umbenennen', nb.name); if (name) { nb.name = name; renderNav(); save(); } } },
+    ...(typeof Share !== 'undefined' ? Share.menuItems(nb) : []),
     ...upDown(state.notebooks, nb.id),
     { swatches: COLORS, fn: c => { nb.color = c; renderNav(); save(); } },
     { label: 'Notizbuch löschen', danger: true, fn: deleteNotebook }
@@ -493,7 +495,7 @@ const pt = e => { const r = canvas.getBoundingClientRect(); return [Math.round((
 
 // Klick ins Leere → neuer Textkasten
 canvas.addEventListener('mousedown', e => {
-  if (mode !== 'text' || e.target !== canvas || e.button !== 0) return;
+  if (mode !== 'text' || e.target !== canvas || e.button !== 0 || window.nwRO) return;
   e.preventDefault(); const [x, y] = pt(e);
   focusEnd($('.bb', newBlock(x - 10, y - 14)));
 });
@@ -810,7 +812,7 @@ function dropStroke() {
   strokePath?.remove(); stroke = strokePath = live = null;
 }
 ink.addEventListener('pointerdown', e => {
-  if (mode === 'text' || e.button !== 0) return;
+  if (mode === 'text' || e.button !== 0 || window.nwRO) return;
   const type = e.pointerType;
   if (type === 'pen') {
     penAt = Date.now(); pan = null;
@@ -891,7 +893,7 @@ ink.addEventListener('pointerup', endStroke); ink.addEventListener('pointercance
 for (const t of ['touchstart', 'touchmove']) ink.addEventListener(t, e => { if (mode !== 'text' && e.cancelable) e.preventDefault(); }, { passive: false });
 // Stift setzt auf freier Fläche auf → sofort zeichnen, ohne erst das Werkzeug zu wählen
 canvas.addEventListener('pointerdown', e => {
-  if (e.pointerType !== 'pen' || mode !== 'text' || e.target !== canvas || e.button !== 0) return;
+  if (e.pointerType !== 'pen' || mode !== 'text' || e.target !== canvas || e.button !== 0 || window.nwRO) return;
   ACT.tab($('#tabs [data-tab=draw]'));
   if (fingerPref === null) setFinger('scroll');
   penAt = Date.now(); beginStroke(e);
@@ -1170,5 +1172,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sav
   applyTheme(); renderDrawTools(); render(); $('#saveState').textContent = 'Gespeichert';
   handleClip();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-  if (typeof Sync !== 'undefined') { await Sync.start(); Drive.start(); }
+  if (typeof Sync !== 'undefined') { await Sync.start(); Drive.start(); if (typeof Share !== 'undefined') Share.start(); }
 })();

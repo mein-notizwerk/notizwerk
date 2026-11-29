@@ -230,6 +230,23 @@ body.locked #pagehead,body.locked #zoombox,body.locked #backlinks{display:none}
 #selbox[hidden]{display:none}
 .selbar{position:absolute;left:0;bottom:calc(100% + 8px);display:flex;align-items:center;gap:3px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px 6px;cursor:default;white-space:nowrap}
 .selh{position:absolute;right:-9px;bottom:-9px;width:18px;height:18px;border-radius:50%;background:var(--acc);border:2px solid var(--paper);cursor:nwse-resize}
+/* Gemeinsame Notizbücher */
+#people{display:flex;gap:0;padding:0 4px}
+#people:empty{display:none}
+.who{width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;margin-left:-6px;border:2px solid var(--paper);opacity:.55}
+.who.here{opacity:1}
+#people .who:first-child{margin-left:0}
+.block.rlock{border-color:var(--who)!important;border-width:2px}
+.block.rlock::after{content:attr(data-who);position:absolute;right:-2px;top:-20px;background:var(--who);color:#fff;font-size:11px;padding:1px 7px;border-radius:6px 6px 0 0;white-space:nowrap;z-index:7}
+.block.rlock .bh{opacity:0!important;pointer-events:none}
+.sharebox .mlist{display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
+.sharebox .mem{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;background:var(--bg)}
+.sharebox .mem .who{opacity:1;margin:0}
+.sharebox .mem b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sharebox .mem small{color:var(--mut)}
+.sharebox .link input{width:100%}
+body.readonly #addSec,body.readonly #addPage,body.readonly .rb[data-rb=start],body.readonly .rb[data-rb=insert],body.readonly .rb[data-rb=draw],body.readonly .bh,body.readonly .br{display:none!important}
+
 /* Zeichen-Werkzeugleiste */
 #toolbar #drawbar{flex-wrap:nowrap;gap:4px;align-items:center;flex:1;min-width:0}
 #drawbar>*{flex-shrink:0}
