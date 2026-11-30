@@ -35,10 +35,17 @@ const Share = (() => {
   // ---------- Seiten: Form, Unterschiede, Zusammenführen ----------
   function ensureIds(p) { for (const s of p.strokes) if (!s.id) s.id = uid(); for (const c of p.covers || []) if (!c.id) c.id = uid(); }
   const strip = p => ({ id: p.id, title: p.title || '', lvl: p.lvl || 0, paper: p.paper || 'blank', created: p.created, updated: p.updated, blocks: p.blocks, strokes: p.strokes, covers: p.covers || [] });
+  // Daten anderer Mitglieder: IDs nur aus Buchstaben/Ziffern, Zahlen als Zahlen (sonst ließe sich HTML einschleusen)
+  const cleanId = v => String(v ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 40) || 'x';
+  const num = v => (Number.isFinite(+v) ? +v : 0);
+  const lvl = v => Math.min(3, Math.max(0, v | 0));
+  const cleanBlock = b => ({ ...b, id: cleanId(b?.id), x: num(b?.x), y: num(b?.y), w: num(b?.w) || 300, html: sanitize(String(b?.html || '')) });
+  const cleanItem = x => ({ ...x, id: cleanId(x?.id) });
   function norm(body) { // Seite aus der Cloud → sicher für die Anzeige
     const p = Object.assign(mkPage(''), body || {});
-    p.blocks = (Array.isArray(p.blocks) ? p.blocks : []).map(b => ({ ...b, html: sanitize(String(b.html || '')) }));
-    p.strokes = Array.isArray(p.strokes) ? p.strokes : []; p.covers = Array.isArray(p.covers) ? p.covers : [];
+    p.id = cleanId(p.id); p.lvl = lvl(p.lvl); p.title = String(p.title || '');
+    p.blocks = (Array.isArray(p.blocks) ? p.blocks : []).map(cleanBlock);
+    p.strokes = (Array.isArray(p.strokes) ? p.strokes : []).map(cleanItem); p.covers = (Array.isArray(p.covers) ? p.covers : []).map(cleanItem);
     return p;
   }
   function mergeList(b = [], l = [], r = []) { // pro Element (id): eigene Änderung gewinnt, sonst die andere
@@ -69,10 +76,10 @@ const Share = (() => {
     return Object.keys(d).length ? d : null;
   }
   function applyDiff(p, d) {
-    if ('t' in d) p.title = d.t; if ('pp' in d) p.paper = d.pp;
+    if ('t' in d) p.title = String(d.t ?? ''); if ('pp' in d) p.paper = d.pp;
     for (const [k, nk] of [['blocks', 'b'], ['strokes', 's'], ['covers', 'c']]) {
       if (!d[nk + 'u'] && !d[nk + 'd']) continue;
-      const del = new Set(d[nk + 'd'] || []), up = new Map((d[nk + 'u'] || []).map(x => [x.id, k === 'blocks' ? { ...x, html: sanitize(String(x.html || '')) } : x]));
+      const del = new Set(d[nk + 'd'] || []), up = new Map((Array.isArray(d[nk + 'u']) ? d[nk + 'u'] : []).map(x => k === 'blocks' ? cleanBlock(x) : cleanItem(x)).map(x => [x.id, x]));
       const list = (p[k] || []).filter(x => !del.has(x.id)).map(x => up.has(x.id) ? up.get(x.id) : x);
       for (const [id, x] of up) if (!list.some(y => y.id === id)) list.push(x);
       p[k] = list;
@@ -122,8 +129,9 @@ const Share = (() => {
   function buildBook(nb, st, pool) { // Abschnitte aus dem Aufbau und den vorhandenen Seiten neu zusammensetzen
     const oldSecs = new Map(nb.sections.map(s => [s.id, s])), used = new Set();
     nb.name = st.name || nb.name; nb.color = st.color || nb.color;
-    nb.sections = (st.sections || []).map(s => ({ id: s.id, name: s.name, color: s.color, lvl: s.lvl || 0, last: oldSecs.get(s.id)?.last,
-      pages: s.pages.map(id => { const p = pool.get(id); if (!p || used.has(id)) return null; used.add(id); return p; }).filter(Boolean) }));
+    nb.name = String(nb.name || 'Notizbuch'); nb.color = String(nb.color || '');
+    nb.sections = (Array.isArray(st.sections) ? st.sections : []).map(s => ({ id: cleanId(s.id), name: String(s.name || 'Abschnitt'), color: String(s.color || ''), lvl: lvl(s.lvl), last: oldSecs.get(cleanId(s.id))?.last,
+      pages: (Array.isArray(s.pages) ? s.pages : []).map(id => { const p = pool.get(id); if (!p || used.has(id)) return null; used.add(id); return p; }).filter(Boolean) }));
     if (!nb.sections.length) nb.sections.push({ id: uid(), name: 'Allgemein', color: nb.color, lvl: 0, pages: [] });
     for (const [id, p] of pool) if (!used.has(id)) nb.sections[0].pages.push(p); // Seite ohne Platz im Aufbau → in den ersten Abschnitt
     for (const s of nb.sections) if (!s.pages.length) s.pages.push(mkPage(''));
@@ -410,7 +418,7 @@ const Share = (() => {
       if (t.dataset.x === 'close') return closeOverlay();
       if (t.dataset.rm) { if (!await confirmBox('Mitglied entfernen?', 'Die Person sieht das Notizbuch danach nicht mehr.', 'Entfernen')) return dialog(nb); await api(`/rest/v1/nw_members?book_id=eq.${enc(nb.id)}&user_id=eq.${enc(t.dataset.rm)}`, { method: 'DELETE' }).catch(err => toast(err.message)); return dialog(nb); }
       if (t.dataset.inv) {
-        const token = (uid() + uid() + uid()).replace(/[^a-z0-9]/gi, '').slice(0, 30);
+        const token = [...crypto.getRandomValues(new Uint8Array(24))].map(b => (b % 36).toString(36)).join(''); // ~124 Bit aus sicherem Zufall
         try { await api('/rest/v1/nw_invites', { method: 'POST', body: { token, book_id: nb.id, role: t.dataset.inv } }); } catch (err) { return toast('Link konnte nicht erstellt werden: ' + err.message); }
         const url = location.origin + location.pathname.replace(/index\.html$/, '') + '#join=' + token;
         $('.link', box).innerHTML = `<input readonly><div class="row" style="justify-content:flex-start"><button class="primary" data-copy>Kopieren</button>${navigator.share ? '<button class="ghost" data-send>Senden …</button>' : ''}</div><p style="font-size:12px">${t.dataset.inv === 'edit' ? 'Darf bearbeiten' : 'Nur lesen'} · gültig 14 Tage · für mehrere Personen nutzbar</p>`;

@@ -56,7 +56,10 @@ drop policy if exists "nw_books löschen" on public.nw_books;
 create policy "nw_books lesen"   on public.nw_books for select to authenticated using (public.nw_role(id) is not null);
 create policy "nw_books ändern"  on public.nw_books for update to authenticated using (public.nw_role(id) in ('owner', 'edit')) with check (public.nw_role(id) in ('owner', 'edit'));
 create policy "nw_books löschen" on public.nw_books for delete to authenticated using (owner = (select auth.uid()));
-grant select, update, delete on public.nw_books to authenticated;
+-- Ändern nur für Aufbau und Version – nicht "owner" (sonst könnte sich ein Bearbeiter zum Besitzer machen und das Buch löschen)
+revoke update on public.nw_books from authenticated;
+grant select, delete on public.nw_books to authenticated;
+grant update (struct, rev, updated_at) on public.nw_books to authenticated;
 
 drop policy if exists "nw_members lesen" on public.nw_members;
 drop policy if exists "nw_members entfernen" on public.nw_members;
@@ -131,13 +134,17 @@ $$;
 revoke all on function public.nw_push_struct(text, jsonb, bigint) from public, anon;
 grant execute on function public.nw_push_struct(text, jsonb, bigint) to authenticated;
 
--- 5) Live-Kanäle (Realtime): nur Mitglieder dürfen den Kanal "nwbook:<id>" hören und darin senden
+-- 5) Live-Kanäle (Realtime): nur Mitglieder dürfen den Kanal "nwbook:<id>" hören.
+--    Senden: Anwesenheit (presence) alle Mitglieder, Änderungen (broadcast) nur Besitzer und Bearbeiter –
+--    die Absender-ID in einer Nachricht kann man fälschen, die Rolle hier nicht.
 drop policy if exists "nw live lesen" on realtime.messages;
 drop policy if exists "nw live senden" on realtime.messages;
 create policy "nw live lesen" on realtime.messages for select to authenticated
   using (realtime.topic() like 'nwbook:%' and public.nw_role(substr(realtime.topic(), 8)) is not null);
 create policy "nw live senden" on realtime.messages for insert to authenticated
-  with check (realtime.topic() like 'nwbook:%' and public.nw_role(substr(realtime.topic(), 8)) is not null);
+  with check (realtime.topic() like 'nwbook:%' and (
+    (realtime.messages.extension = 'presence' and public.nw_role(substr(realtime.topic(), 8)) is not null)
+    or public.nw_role(substr(realtime.topic(), 8)) in ('owner', 'edit')));
 
 -- 6) Dateien geteilter Notizbücher: Ordner "book/<id>" im Speicher nw-files
 drop policy if exists "nw-files buch lesen" on storage.objects;

@@ -237,10 +237,10 @@ function renderNav() {
   const nb = nbOf(), sec = secOf(), page = pageOf();
   $('#nbLabel').textContent = nb.name; $('#nbLabel').parentElement.title = `In allen Notizen suchen (⌘K) · ${nb.name}`;
   $('#nbBtn').innerHTML = `<span class="dot" style="background:${esc(nb.color)}"></span><b>${nb.shared ? '👥 ' : ''}${esc(nb.name)}</b><span>▾</span>`;
-  $('#sections').innerHTML = nb.sections.map(s => `<div class="sec lvl${s.lvl || 0}${s.id === sec.id ? ' on' : ''}" draggable="true" data-id="${s.id}" style="--c:${esc(s.color)}" title="${esc(s.name)}">${s.lock ? (isLocked(s) ? '🔒 ' : '🔓 ') : ''}${esc(s.name)}${MORE}</div>`).join('');
+  $('#sections').innerHTML = nb.sections.map(s => `<div class="sec lvl${s.lvl | 0}${s.id === sec.id ? ' on' : ''}" draggable="true" data-id="${esc(s.id)}" style="--c:${esc(s.color)}" title="${esc(s.name)}">${s.lock ? (isLocked(s) ? '🔒 ' : '🔓 ') : ''}${esc(s.name)}${MORE}</div>`).join('');
   $('#pages').innerHTML = isLocked(sec) ? '<div class="pglock">🔒 Gesperrt</div>' : sec.pages.map(p => {
     const prev = pageText(p).slice(0, 70);
-    return `<div class="pg lvl${p.lvl || 0}${p.id === page.id ? ' on' : ''}" draggable="true" data-id="${p.id}" style="--c:${esc(sec.color)}"><span class="t${p.title ? '' : ' empty'}">${esc(p.title || 'Unbenannte Seite')}</span><small>${esc(prev) || '&nbsp;'}</small>${MORE}</div>`;
+    return `<div class="pg lvl${p.lvl | 0}${p.id === page.id ? ' on' : ''}" draggable="true" data-id="${esc(p.id)}" style="--c:${esc(sec.color)}"><span class="t${p.title ? '' : ' empty'}">${esc(p.title || 'Unbenannte Seite')}</span><small>${esc(prev) || '&nbsp;'}</small>${MORE}</div>`;
   }).join('');
 }
 function selectSection(id) {

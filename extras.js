@@ -466,7 +466,8 @@ async function sharePage() {
   // ausgelagerte Bilder und PDF-Seiten werden für die Datei fest eingebettet
   await Promise.all($$('.bb img[data-att]', canvas).map(i => showImg(i).then(() => i.decode()).catch(() => { })));
   const blocks = p.blocks.map(b => {
-    const bb = $(`.block[data-id="${b.id}"] .bb`, canvas); if (!bb || !bb.querySelector('img[data-att]')) return `<div class="b" style="left:${b.x}px;top:${b.y}px;width:${b.w}px">${b.html}</div>`;
+    const pos = `left:${+b.x || 0}px;top:${+b.y || 0}px;width:${+b.w || 300}px`;
+    const bb = $(`.block[data-id="${CSS.escape(String(b.id))}"] .bb`, canvas); if (!bb || !bb.querySelector('img[data-att]')) return `<div class="b" style="${pos}">${sanitize(b.html)}</div>`;
     const c = bb.cloneNode(true), live = $$('img[data-att]', bb);
     $$('img[data-att]', c).forEach((im, k) => {
       const src = live[k]; im.removeAttribute('class'); if (!src.naturalWidth) return;
@@ -474,7 +475,7 @@ async function sharePage() {
       cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); im.src = cv.toDataURL('image/jpeg', .8);
     });
     for (const m of $$('.math', c)) m.textContent = m.dataset.tex || '';
-    return `<div class="b" style="left:${b.x}px;top:${b.y}px;width:${b.w}px">${c.innerHTML}</div>`;
+    return `<div class="b" style="${pos}">${c.innerHTML}</div>`;
   }).join('');
   const html = `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <style>body{font:15px/1.55 system-ui,sans-serif;margin:24px;color:#1f2328}h1.t{font-weight:400;margin:0 0 4px}small.t{color:#6b7280}.pg{position:relative;margin-top:18px;width:${canvas.offsetWidth}px;height:${canvas.offsetHeight}px}.b{position:absolute;padding:4px 10px}.b img{max-width:100%}
