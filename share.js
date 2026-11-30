@@ -421,7 +421,7 @@ const Share = (() => {
         const token = [...crypto.getRandomValues(new Uint8Array(24))].map(b => (b % 36).toString(36)).join(''); // ~124 Bit aus sicherem Zufall
         try { await api('/rest/v1/nw_invites', { method: 'POST', body: { token, book_id: nb.id, role: t.dataset.inv } }); } catch (err) { return toast('Link konnte nicht erstellt werden: ' + err.message); }
         const url = location.origin + location.pathname.replace(/index\.html$/, '') + '#join=' + token;
-        $('.link', box).innerHTML = `<input readonly><div class="row" style="justify-content:flex-start"><button class="primary" data-copy>Kopieren</button>${navigator.share ? '<button class="ghost" data-send>Senden …</button>' : ''}</div><p style="font-size:12px">${t.dataset.inv === 'edit' ? 'Darf bearbeiten' : 'Nur lesen'} · gültig 14 Tage · für mehrere Personen nutzbar</p>`;
+        $('.link', box).innerHTML = `<input readonly><div class="row" style="justify-content:flex-start"><button class="primary" data-copy>Kopieren</button>${navigator.share ? '<button class="ghost" data-send>Senden …</button>' : ''}</div><p style="font-size:12px">${t.dataset.inv === 'edit' ? 'Darf bearbeiten' : 'Nur lesen'} · gültig 14 Tage · für bis zu 10 Personen</p>`;
         const inp = $('.link input', box); inp.value = url; inp.select();
         return;
       }
@@ -449,7 +449,7 @@ const Share = (() => {
     if (Sync.loggedIn) return enter();
     let info; try { info = await fn({ action: 'info' }); } catch (e) { return toast(e.message); }
     const f = h(`<form class="modal"><h3>Einladung zu „${esc(info.book)}“</h3><p>${info.by ? esc(info.by) + ' lädt dich ein' : 'Du bist eingeladen'} – ${info.role === 'read' ? 'zum Lesen' : 'zum gemeinsamen Bearbeiten'}. Leg dir dafür ein Notizwerk-Konto an.</p>
-      <input name="name" placeholder="Dein Name" autocomplete="name" required><input name="email" type="email" placeholder="E-Mail" autocomplete="username" required><input name="pw" type="password" placeholder="Passwort (mind. 6 Zeichen)" autocomplete="new-password" minlength="6" required>
+      <input name="name" placeholder="Dein Name" autocomplete="name" required><input name="email" type="email" placeholder="E-Mail" autocomplete="username" required><input name="pw" type="password" placeholder="Passwort (mind. 8 Zeichen)" autocomplete="new-password" minlength="8" required>
       <p class="err" style="color:var(--danger)"></p><div class="row" style="flex-wrap:wrap"><button type="button" class="ghost" data-have style="margin-right:auto">Ich habe schon ein Konto</button><button class="primary">Konto anlegen und beitreten</button></div></form>`);
     f.name.value = myName(); let have = false;
     $('[data-have]', f).onclick = () => { have = !have; f.name.hidden = have; f.name.required = !have; f.pw.autocomplete = have ? 'current-password' : 'new-password'; $('.primary', f).textContent = have ? 'Anmelden und beitreten' : 'Konto anlegen und beitreten'; $('[data-have]', f).textContent = have ? 'Neues Konto anlegen' : 'Ich habe schon ein Konto'; };

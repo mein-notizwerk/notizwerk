@@ -34,6 +34,9 @@ create table if not exists public.nw_invites (
   created_by uuid        not null default auth.uid(),
   expires_at timestamptz not null default now() + interval '14 days'
 );
+-- Ein Link gilt für höchstens max_uses neue Mitglieder (uses zählt mit)
+alter table public.nw_invites add column if not exists uses int not null default 0;
+alter table public.nw_invites add column if not exists max_uses int not null default 10 check (max_uses between 1 and 50);
 
 -- 2) Rolle des angemeldeten Kontos in einem Notizbuch (null = kein Mitglied)
 create or replace function public.nw_role(book text)
@@ -101,10 +104,25 @@ begin
   if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
   select i.book_id, i.role into b, r from public.nw_invites i where i.token = tok and i.expires_at > now();
   if b is null then raise exception 'Diese Einladung ist ungültig oder abgelaufen.'; end if;
-  insert into public.nw_members as m (book_id, user_id, role, name) values (b, auth.uid(), r, left(coalesce(nm, ''), 40))
-  on conflict (book_id, user_id) do update set name = excluded.name;
+  if exists (select 1 from public.nw_members m where m.book_id = b and m.user_id = auth.uid()) then
+    update public.nw_members m set name = left(coalesce(nm, ''), 40) where m.book_id = b and m.user_id = auth.uid();
+    return b;
+  end if;
+  update public.nw_invites i set uses = i.uses + 1 where i.token = tok and i.uses < i.max_uses;
+  if not found then raise exception 'Diese Einladung wurde schon zu oft benutzt.'; end if;
+  insert into public.nw_members (book_id, user_id, role, name) values (b, auth.uid(), r, left(coalesce(nm, ''), 40));
   return b;
 end $$;
+
+-- Für die Edge-Function nw-join (Service-Schlüssel): eine Nutzung des Links verbrauchen
+create or replace function public.nw_invite_take(tok text)
+returns table (b_id text, b_role text) language sql security definer set search_path = public as $$
+  update public.nw_invites i set uses = i.uses + 1
+  where i.token = tok and i.expires_at > now() and i.uses < i.max_uses
+  returning i.book_id, i.role
+$$;
+revoke all on function public.nw_invite_take(text) from public, anon, authenticated;
+grant execute on function public.nw_invite_take(text) to service_role;
 revoke all on function public.nw_join(text, text) from public, anon;
 grant execute on function public.nw_join(text, text) to authenticated;
 
