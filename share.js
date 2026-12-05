@@ -4,7 +4,9 @@
    der Aufbau (Abschnitte, Reihenfolge) in nw_books.struct. Gleichzeitige Änderungen werden pro Element
    zusammengeführt (Textkasten, Strich, Abdeckung), live verteilt über einen Realtime-Kanal je Notizbuch. */
 const Share = (() => {
-  const POLL = 30e3, PUSH_DELAY = 1200, LIVE_DELAY = 120;
+  const POLL = 30e3, POLL_OPEN = 8e3, PUSH_DELAY = 1200, LIVE_DELAY = 120;
+  // Jedes Gerät (jeder geöffnete Tab) hat eine eigene Kennung – so sieht man auch die eigenen anderen Geräte live
+  const DEV = uid() + uid();
   const PALETTE = ['#e5484d', '#e8890c', '#2b9a66', '#0c8599', '#3b5bdb', '#8e4ec6', '#c2298a', '#a16207'];
   // Vergleich unabhängig von der Feldreihenfolge (Postgres sortiert die Felder gespeicherter Objekte um)
   const key = x => JSON.stringify(x ?? null, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((o, kk) => (o[kk] = v[kk], o), {}) : v);
@@ -199,7 +201,7 @@ const Share = (() => {
       const rev = await rpc('nw_push_struct', { book: nb.id, st, base: b.rev });
       if (rev) { b.rev = +rev; b.struct = clone(st); structDirty.delete(nb.id); } else again = true;
     } else structDirty.delete(nb.id);
-    if (pushed || !structDirty.has(nb.id) && key(st) !== sentStruct.get(nb.id + ':db')) { chans.get(nb.id)?.bcast('op', { u: me?.id, k: 'saved' }); sentStruct.set(nb.id + ':db', key(st)); }
+    if (pushed || !structDirty.has(nb.id) && key(st) !== sentStruct.get(nb.id + ':db')) { chans.get(nb.id)?.bcast('op', { u: me?.id, dv: DEV, k: 'saved' }); sentStruct.set(nb.id + ':db', key(st)); }
   }
   async function refreshBooks() { // Mitgliedschaften laden: neue Notizbücher anlegen, entfernte entfernen
     const rows = await api(`/rest/v1/nw_members?user_id=eq.${enc(me.id)}&select=book_id,role,name`);
@@ -244,20 +246,20 @@ const Share = (() => {
 
   // ---------- Live: Realtime-Kanal je Notizbuch (Phoenix-Protokoll von Supabase Realtime) ----------
   const RT = (() => {
-    let ws = null, open = false, ref = 0, hb = null, retry = 0;
+    let ws = null, open = false, ref = 0, hb = null, retry = 0, lastMsg = 0;
     const topics = new Map();
     const send = (topic, event, payload, join_ref) => { if (!open) return false; ws.send(JSON.stringify({ topic, event, payload, ref: String(++ref), join_ref })); return true; };
     async function join(topic) {
       const ch = topics.get(topic), s = await Sync.session().catch(() => null); if (!s || !ch) return;
       ch.jref = String(ref + 1);
-      send(topic, 'phx_join', { config: { broadcast: { self: false, ack: false }, presence: { key: s.id, enabled: true }, private: true }, access_token: s.token }, ch.jref);
+      send(topic, 'phx_join', { config: { broadcast: { self: false, ack: false }, presence: { key: DEV, enabled: true }, private: true }, access_token: s.token }, ch.jref);
     }
     function connect() {
       if (ws || !topics.size) return;
       const c = Sync.conf(); if (!c.url) return;
       ws = new WebSocket(c.url.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + enc(c.key) + '&vsn=1.0.0');
-      ws.onopen = () => { open = true; retry = 0; for (const t of topics.keys()) join(t); hb = setInterval(() => send('phoenix', 'heartbeat', {}), 25e3); };
-      ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } const ch = topics.get(m.topic); if (!ch) return;
+      ws.onopen = () => { open = true; retry = 0; lastMsg = Date.now(); for (const t of topics.keys()) join(t); hb = setInterval(() => send('phoenix', 'heartbeat', {}), 20e3); };
+      ws.onmessage = e => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } const ch = topics.get(m.topic); if (!ch) return;
         if (m.event === 'phx_reply' && m.ref === ch.jref) { ch.joined = m.payload?.status === 'ok'; if (ch.joined) ch.onJoin?.(); else console.warn('Live-Kanal:', m.payload); }
         else if (m.event === 'phx_error' || m.event === 'phx_close') { ch.joined = false; setTimeout(() => topics.has(m.topic) && join(m.topic), 3000); }
         else ch.on(m); };
@@ -268,7 +270,12 @@ const Share = (() => {
       if (!open) return; const s = await Sync.session().catch(() => null); if (!s) return;
       for (const [t, ch] of topics) send(t, 'access_token', { access_token: s.token }, ch.jref);
     }, 15 * 60e3);
-    addEventListener('online', () => { if (!ws) connect(); });
+    // iPad/iPhone legen die Verbindung im Hintergrund oft still, ohne sie sauber zu schließen:
+    // Kommt länger nichts an (auch keine Antwort auf das Lebenszeichen), wird neu verbunden.
+    const kick = () => { if (!topics.size) return; if (!ws) { retry = 0; connect(); } else if (open && Date.now() - lastMsg > 30e3) { try { ws.close(); } catch { } } };
+    setInterval(() => { if (open && Date.now() - lastMsg > 45e3) { try { ws.close(); } catch { } } }, 10e3);
+    addEventListener('online', kick); addEventListener('focus', kick); addEventListener('pageshow', kick);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
     return {
       sub(topic, on, onJoin) {
         const ch = { on, onJoin, joined: false }; topics.set(topic, ch); if (open) join(topic); else connect();
@@ -286,7 +293,7 @@ const Share = (() => {
     if (chans.has(nb.id)) return;
     const pres = new Map(); presence.set(nb.id, pres);
     const metas = {}; // Presence-Rohdaten: Schlüssel → Liste
-    const refreshPres = () => { pres.clear(); for (const [k, list] of Object.entries(metas)) if (list.length && k !== me?.id) pres.set(k, list[list.length - 1]); showPeople(); applyLocks(); checkClash(); };
+    const refreshPres = () => { pres.clear(); for (const [k, list] of Object.entries(metas)) if (list.length && k !== DEV) pres.set(k, list[list.length - 1]); showPeople(); applyLocks(); checkClash(); };
     const ch = RT.sub('realtime:nwbook:' + nb.id, m => { // Kanal heißt für die Regeln "nwbook:<id>", Supabase stellt "realtime:" voran
       if (m.event === 'broadcast') onOp(nb, m.payload?.payload);
       else if (m.event === 'presence_state') { for (const k in metas) delete metas[k]; for (const [k, v] of Object.entries(m.payload || {})) metas[k] = v.metas || []; refreshPres(); }
@@ -295,18 +302,18 @@ const Share = (() => {
         for (const [k, v] of Object.entries(m.payload?.joins || {})) metas[k] = [...(metas[k] || []), ...(v.metas || [])];
         refreshPres();
       }
-    }, () => track());
+    }, () => { track(); syncSoon(300); }); // nach (Wieder-)Beitritt: verpasste Änderungen aus der Datenbank holen
     chans.set(nb.id, ch);
   }
   function track() { // eigene Anwesenheit: Name, Farbe, Seite, Kasten
     for (const nb of books()) {
       const ch = chans.get(nb.id); if (!ch?.joined) continue;
       const here = curBook() === nb;
-      ch.track({ n: myName() || me?.email?.split('@')[0] || 'Jemand', c: colorOf(me?.id || ''), p: here ? pageOf().id : null, e: here && myEdit ? myEdit.id : null, t: myEdit?.t || Date.now() });
+      ch.track({ u: me?.id, n: myName() || me?.email?.split('@')[0] || 'Jemand', c: colorOf(me?.id || ''), p: here ? pageOf().id : null, e: here && myEdit ? myEdit.id : null, t: myEdit?.t || Date.now() });
     }
   }
   function onOp(nb, op) {
-    if (!op || !op.u || op.u === me?.id) return;
+    if (!op || !op.u || op.dv === DEV || (!op.dv && op.u === me?.id)) return; // nur eigene Nachrichten dieses Geräts überspringen
     if (roleOf(nb.id, op.u) === 'read') return; // Nur-Lesen-Mitglieder dürfen nichts ändern
     if (op.k === 'saved') return syncSoon(300);
     if (op.k === 'st' || op.k === 'new') return syncSoon(2500);
@@ -328,9 +335,9 @@ const Share = (() => {
     const nb = curBook(); if (!canEdit(nb)) return;
     const ch = chans.get(nb.id), p = pageOf(); ensureIds(p);
     const cur = strip(p), prev = sent.get(p.id), d = diffPage(prev, cur);
-    if (d && ch?.joined) { ch.bcast('op', { u: me?.id, k: prev ? 'pd' : 'new', p: p.id, d, at: Date.now() }); sent.set(p.id, clone(cur)); }
+    if (d && ch?.joined) { ch.bcast('op', { u: me?.id, dv: DEV, k: prev ? 'pd' : 'new', p: p.id, d, at: Date.now() }); sent.set(p.id, clone(cur)); }
     const st = key(structOf(nb));
-    if (sentStruct.get(nb.id) !== st) { if (ch?.joined) ch.bcast('op', { u: me?.id, k: 'st' }); sentStruct.set(nb.id, st); structDirty.add(nb.id); }
+    if (sentStruct.get(nb.id) !== st) { if (ch?.joined) ch.bcast('op', { u: me?.id, dv: DEV, k: 'st' }); sentStruct.set(nb.id, st); structDirty.add(nb.id); }
   }
   const syncSoon = ms => { clearTimeout(pushT); pushT = setTimeout(syncAll, ms); };
 
@@ -339,7 +346,7 @@ const Share = (() => {
     const box = $('#people'); if (!box) return;
     const nb = curBook(), pres = nb && presence.get(nb.id);
     if (!pres || !pres.size) { box.innerHTML = ''; return; }
-    box.innerHTML = [...pres.values()].map(x => `<span class="who${x.p === pageOf().id ? ' here' : ''}" style="--c:${esc(x.c)}" title="${esc(x.n)}${x.p === pageOf().id ? ' – auf dieser Seite' : ''}">${esc((x.n || '?').trim().slice(0, 1).toUpperCase())}</span>`).join('');
+    box.innerHTML = [...pres.values()].map(x => `<span class="who${x.p === pageOf().id ? ' here' : ''}" style="--c:${esc(x.c)}" title="${x.u && x.u === me?.id ? 'Du – anderes Gerät' : esc(x.n)}${x.p === pageOf().id ? ' – auf dieser Seite' : ''}">${esc((x.n || '?').trim().slice(0, 1).toUpperCase())}</span>`).join('');
   }
   function applyLocks() {
     for (const el of $$('.block.rlock', canvas)) { el.classList.remove('rlock'); el.removeAttribute('data-who'); el.style.removeProperty('--who'); const bb = $('.bb', el); if (bb && !window.nwRO) bb.contentEditable = 'true'; }
@@ -492,7 +499,8 @@ const Share = (() => {
     const m = location.hash.match(/^#join=([a-z0-9]+)/i);
     if (m) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => join(m[1]), 600); }
     syncAll();
-    setInterval(() => { if (!document.hidden) syncAll(); }, POLL);
+    let tick = 0;
+    setInterval(() => { tick += POLL_OPEN; if (document.hidden) return; if (curBook() || tick >= POLL) { tick = 0; syncAll(); } }, POLL_OPEN);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) syncAll(); });
     addEventListener('online', () => syncAll());
   }

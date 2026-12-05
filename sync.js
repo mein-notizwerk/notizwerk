@@ -310,7 +310,7 @@ const Sync = (() => {
         <p class="err" style="color:var(--danger)"></p>
         <div class="row" style="flex-wrap:wrap"><button type="button" class="ghost" data-reset style="margin-right:auto">Server ändern</button><button type="button" class="ghost" data-signup>Konto erstellen</button><button class="primary">Anmelden</button></div>`, async () => {
         busy(true); err('');
-        try { setSession(await authCall('token?grant_type=password', { email: box.email.value.trim(), password: box.pw.value })); meta.synced = false; await saveMeta(); closeOverlay(); toast('Angemeldet – Notizen werden abgeglichen'); sync(); }
+        try { setSession(await authCall('token?grant_type=password', { email: box.email.value.trim(), password: box.pw.value })); meta.synced = false; await saveMeta(); closeOverlay(); toast('Angemeldet – Notizen werden abgeglichen'); sync(); if (typeof Share !== 'undefined') setTimeout(() => Share.sync(), 800); }
         catch (e) { err(nice(e)); busy(false); }
       });
       $('[data-signup]', box).onclick = async () => {
@@ -385,6 +385,7 @@ const Sync = (() => {
   }
   async function login(email, password) { // für Einladungen
     setSession(await authCall('token?grant_type=password', { email, password })); meta.synced = false; await saveMeta(); sync();
+    if (typeof Share !== 'undefined') setTimeout(() => Share.sync(), 800);
   }
   return { start, sync, changed, dialog, file, fn, call, session, login, conf, get loggedIn() { return loggedIn(); }, get status() { return status; } };
 })();
