@@ -463,6 +463,21 @@ function setZoom(z, cx, cy) {
   $('#zoomLbl').textContent = Math.round(z * 100) + ' %';
 }
 scroller.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom(Z * Math.exp(-e.deltaY / 200), e.clientX, e.clientY); }, { passive: false });
+// Zwei-Finger-Zoom: nur die Notizseite vergrößern, nie die ganze App (Leisten, Navigation).
+// Safari (iPad, iPhone, Mac-Trackpad) meldet die Geste als gesture*-Ereignis – abfangen verhindert den Seiten-Zoom des Browsers.
+let gz = null;
+const onPage = t => t instanceof Node && scroller.contains(t);
+document.addEventListener('gesturestart', e => { e.preventDefault(); gz = onPage(e.target) ? { z: Z } : null; }, { passive: false });
+document.addEventListener('gesturechange', e => { e.preventDefault(); if (gz && !pinch) setZoom(gz.z * e.scale, e.clientX, e.clientY); }, { passive: false });
+document.addEventListener('gestureend', e => { e.preventDefault(); gz = null; }, { passive: false });
+// Andere Browser mit Touch (z. B. Chrome auf Android): Abstand der zwei Finger auswerten
+if (!('ongesturestart' in window)) {
+  let tz = null;
+  const two = e => { const [a, b] = e.touches; return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; };
+  scroller.addEventListener('touchstart', e => { if (e.touches.length === 2 && !pinch) { tz = { ...two(e), z: Z }; e.preventDefault(); } }, { passive: false });
+  scroller.addEventListener('touchmove', e => { if (!tz || e.touches.length !== 2 || pinch) return; e.preventDefault(); const t = two(e); scroller.scrollLeft -= t.x - tz.x; scroller.scrollTop -= t.y - tz.y; tz.x = t.x; tz.y = t.y; setZoom(tz.z * t.d / tz.d, t.x, t.y); }, { passive: false });
+  scroller.addEventListener('touchend', e => { if (e.touches.length < 2) tz = null; });
+}
 addEventListener('resize', () => state && fitCanvas());
 // linke obere Ecke des sichtbaren Bereichs in Seiten-Koordinaten
 function viewPos() { const r = canvas.getBoundingClientRect(), sr = scroller.getBoundingClientRect(); return [Math.max(0, (sr.left - r.left) / Z) + 48, Math.max(20, (sr.top - r.top) / Z + 40)]; }

@@ -10,6 +10,7 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;background:var(--bg);overflow:hidden}
+html{touch-action:manipulation} /* kein Doppeltipp-Zoom der ganzen App */
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;border-radius:6px;padding:5px 8px;white-space:nowrap}
 button:hover{background:var(--line)}
