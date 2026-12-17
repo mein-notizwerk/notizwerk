@@ -472,8 +472,8 @@ function zoomDone() { clearTimeout(zEndT); zEndT = setTimeout(() => { const q = 
 // Zwei-Finger-Zoom: nur die Notizseite vergrößern, nie die ganze App (Leisten, Navigation).
 // Safari (iPad, iPhone, Mac-Trackpad) meldet die Geste als gesture*-Ereignis – abfangen verhindert den Seiten-Zoom des Browsers.
 // In Safari steuert allein diese Geste den Zoom (in jedem Modus); andere Browser nutzen die Fingerabstände weiter unten.
-const GESTURES = 'ongesturestart' in window;
-let gz = null;
+let GESTURES = 'ongesturestart' in window; // let: im Test umschaltbar
+let gz = null, zoomBy = null; // zoomBy: wer die laufende Geste steuert ('g' Safari-Geste, 'p' Fingerabstand) – nie beide
 const onPage = t => t instanceof Node && scroller.contains(t);
 document.addEventListener('gesturestart', e => {
   e.preventDefault();
@@ -481,13 +481,14 @@ document.addEventListener('gesturestart', e => {
   if (gz) { if (live && live.type !== 'pen') dropStroke(); pan = null; pendTouch = null; }
 }, { passive: false });
 document.addEventListener('gesturechange', e => {
-  e.preventDefault(); if (!gz) return;
+  e.preventDefault(); if (!gz || zoomBy === 'p') return;
   if (penActive()) { gz = null; return; }
+  zoomBy = 'g';
   if (canvas.classList.contains('drawing')) { scroller.scrollLeft -= e.clientX - gz.x; scroller.scrollTop -= e.clientY - gz.y; } // im Zeichenmodus verschiebt sonst niemand die Seite
   gz.x = e.clientX; gz.y = e.clientY;
   zoomSoon(gz.z * e.scale, e.clientX, e.clientY);
 }, { passive: false });
-document.addEventListener('gestureend', e => { e.preventDefault(); if (gz) zoomDone(); gz = null; }, { passive: false });
+document.addEventListener('gestureend', e => { e.preventDefault(); if (gz && zoomBy === 'g') zoomDone(); gz = null; if (zoomBy === 'g') zoomBy = null; }, { passive: false });
 // Andere Browser mit Touch (z. B. Chrome auf Android): Abstand der zwei Finger auswerten
 if (!('ongesturestart' in window)) {
   let tz = null;
@@ -830,6 +831,10 @@ const penActive = () => live?.type === 'pen' || Date.now() - penAt < PALM_MS;
 const bigContact = e => (e.width > 1 && e.width >= 44) || (e.height > 1 && e.height >= 44); // nur wenn der Browser echte Kontaktgrößen liefert
 document.addEventListener('pointermove', e => { if (e.pointerType === 'pen') penAt = Date.now(); }, { passive: true, capture: true });
 document.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') penAt = Date.now(); }, { passive: true, capture: true });
+for (const t of ['touchend', 'touchcancel']) document.addEventListener(t, e => {
+  if (e.touches.length) return; // nichts liegt mehr auf → hängengebliebene Zustände lösen
+  ignored.clear(); touches.clear(); pendTouch = null; if (pinch) { pinch = null; if (zoomBy === 'p') zoomDone(); } if (zoomBy === 'p') zoomBy = null;
+}, { passive: true });
 function penTakeover() {
   // Hat ein Handballen gerade erst gezoomt oder verschoben, wird das zurückgenommen
   const g = [pinch, gz, pan].find(x => x && Date.now() - x.at < RETRACT_MS * 2);
@@ -882,7 +887,7 @@ ink.addEventListener('pointerdown', e => {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size >= 2) {                                  // zwei Finger: zoomen und verschieben – nichts zeichnen
       if (live) dropStroke(); pan = null; pendTouch = null;
-      if (!GESTURES) { const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: Z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop }; }
+      { const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: Z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop }; }
       return;
     }
     if (live) return;
@@ -904,6 +909,7 @@ ink.addEventListener('pointermove', e => {
   if (pinch) {
     if (!tc || touches.size < 2) return;
     if (live?.type === 'pen') { pinch = null; return; }
+    if (zoomBy === 'g') return; zoomBy = 'p';
     const [a, b] = [...touches.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
     scroller.scrollLeft -= cx - pinch.cx; scroller.scrollTop -= cy - pinch.cy; pinch.cx = cx; pinch.cy = cy;
     return zoomSoon(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy);
@@ -944,7 +950,7 @@ const endStroke = e => {
     if (e.type !== 'pointerup' || penActive() || !fingerDraws()) return;
     beginStroke(p0.ev); return endStroke(e);       // Punkt setzen bzw. Antippen beim Radierer/Lasso
   }
-  if (touches.delete(e.pointerId) && pinch) { if (touches.size < 2) { pinch = null; zoomDone(); } return; }
+  if (touches.delete(e.pointerId) && pinch) { if (touches.size < 2) { pinch = null; if (zoomBy === 'p') { zoomBy = null; zoomDone(); } } return; }
   if (pan && e.pointerId === pan.id) return endPan(e);
   if (!live || e.pointerId !== live.id) return;
   if (live.type === 'pen') penAt = Date.now();
