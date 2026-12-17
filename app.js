@@ -848,6 +848,44 @@ function penTakeover() {
 const fakeDown = (e) => ({ pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY, pressure: e.pressure, preventDefault() { } });
 const ptIn = (e, r) => [r1((e.clientX - r.left) / Z), r1((e.clientY - r.top) / Z)];
 const events = e => { const c = e.getCoalescedEvents?.(); return c && c.length ? c : [e]; };
+// ---------- Laserpointer: leuchtende Spur, die nach kurzer Zeit verblasst – wird nie gespeichert ----------
+// In gemeinsamen Notizbüchern geht jede Spur live an alle, die gerade dieselbe Seite offen haben.
+const LASER_COLOR = '#ff2d55';
+const Laser = (() => {
+  const layer = document.createElementNS(SVGNS, 'svg'); layer.id = 'laser'; canvas.append(layer);
+  const trails = new Map(), LIFE = 1100, FADE = 450; let raf = 0;
+  function draw() {
+    raf = 0; const now = performance.now();
+    for (const [id, t] of trails) {
+      while (t.pts.length > 3 && now - t.pts[2] > LIFE) t.pts.splice(0, 3); // Schweif wird kürzer
+      const fade = t.done ? 1 - (now - t.end) / FADE : 1;
+      if (!t.pts.length || fade <= 0) { t.g.remove(); trails.delete(id); continue; }
+      let d = ''; for (let i = 0; i < t.pts.length; i += 3) d += (i ? 'L' : 'M') + t.pts[i] + ' ' + t.pts[i + 1];
+      if (t.pts.length === 3) d += 'l.01 0';
+      t.halo.setAttribute('d', d); t.core.setAttribute('d', d); t.g.style.opacity = Math.max(0, fade).toFixed(2);
+      const L = t.pts.length; t.dot.setAttribute('cx', t.pts[L - 3]); t.dot.setAttribute('cy', t.pts[L - 2]);
+    }
+    if (trails.size) raf = requestAnimationFrame(draw);
+  }
+  function trail(id, color) {
+    let t = trails.get(id); if (t) return t;
+    const g = document.createElementNS(SVGNS, 'g'), mk = (tag, a) => { const e = document.createElementNS(SVGNS, tag); for (const k in a) e.setAttribute(k, a[k]); g.append(e); return e; };
+    t = { g, pts: [], done: false, end: 0,
+      halo: mk('path', { class: 'lz-halo', stroke: color }), core: mk('path', { class: 'lz-core', stroke: color }), dot: mk('circle', { class: 'lz-dot', r: 6, fill: color }) };
+    layer.append(g); trails.set(id, t); return t;
+  }
+  return {
+    add(id, color, pts) { const t = trail(id, color), now = performance.now(); for (let i = 0; i + 1 < pts.length; i += 2) t.pts.push(+pts[i], +pts[i + 1], now); t.done = false; if (!raf) raf = requestAnimationFrame(draw); },
+    end(id) { const t = trails.get(id); if (t && !t.done) { t.done = true; t.end = performance.now(); if (!raf) raf = requestAnimationFrame(draw); } },
+    clear() { for (const t of trails.values()) t.g.remove(); trails.clear(); }
+  };
+})();
+function laserSend(force) { // eigene Spur gesammelt an die anderen (höchstens alle 40 ms)
+  const lz = live?.lz; if (!lz || typeof Share === 'undefined') return;
+  if (!force && Date.now() - lz.sentAt < 40) return;
+  if (!lz.buf.length && !force) return;
+  Share.laser(lz.id, lz.buf, !!force); lz.buf = []; lz.sentAt = Date.now();
+}
 function drawLive() {
   if (!live) return; live.raf = 0;
   if (live.kind === 'lasso') return strokePath.setAttribute('d', pathD(live.q, true) + 'Z');
@@ -858,9 +896,10 @@ function drawLive() {
 function beginStroke(e) {
   e.preventDefault(); try { ink.setPointerCapture(e.pointerId); } catch { }
   const r = canvas.getBoundingClientRect(), p = ptIn(e, r), pen = state.ui.pen;
-  live = { id: e.pointerId, type: e.pointerType, r, raf: 0, min: e.pointerType === 'pen' ? .6 : 1, kind: mode === 'erase' ? 'erase' : mode === 'lasso' ? 'lasso' : mode === 'cover' ? 'cover' : mode in SHAPES ? 'shape' : 'draw' };
+  live = { id: e.pointerId, type: e.pointerType, r, raf: 0, min: e.pointerType === 'pen' ? .6 : 1, kind: mode === 'erase' ? 'erase' : mode === 'laser' ? 'laser' : mode === 'lasso' ? 'lasso' : mode === 'cover' ? 'cover' : mode in SHAPES ? 'shape' : 'draw' };
   setSel(null);
   if (live.kind === 'erase') return eraseAt(p);
+  if (live.kind === 'laser') { live.lz = { id: uid(), buf: [...p], sentAt: 0 }; Laser.add('me' + live.lz.id, LASER_COLOR, p); laserSend(); return; }
   if (live.kind === 'lasso' || live.kind === 'cover') { live.q = p; live.o = live.c = p; strokePath = document.createElementNS(SVGNS, 'path'); strokePath.setAttribute('class', 'lasso'); ink.append(strokePath); return; }
   stroke = mode === 'marker' ? { c: pen.color === 'auto' ? '#f5c400' : pen.color, w: pen.width * 6, o: .35, p } : { c: pen.color, w: pen.width, p };
   if (live.kind === 'shape') { live.o = p.slice(); if (mode !== 'ellipse') stroke.k = 'poly'; }
@@ -904,7 +943,7 @@ ink.addEventListener('pointermove', e => {
     if (penActive()) { ignored.add(e.pointerId); touches.delete(e.pointerId); pendTouch = null; return; }
     if (Math.hypot(e.clientX - pendTouch.x, e.clientY - pendTouch.y) < HOLD_PX && e.timeStamp - pendTouch.t < HOLD_MS) return;
     const p0 = pendTouch; pendTouch = null;
-    if (fingerDraws()) beginStroke(p0.ev); else pan = { id: p0.id, x: p0.x, y: p0.y, vx: 0, vy: 0, t: e.timeStamp, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop };
+    if (fingerDraws() || mode === 'laser') beginStroke(p0.ev); else pan = { id: p0.id, x: p0.x, y: p0.y, vx: 0, vy: 0, t: e.timeStamp, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop };
   }
   if (pinch) {
     if (!tc || touches.size < 2) return;
@@ -923,6 +962,7 @@ ink.addEventListener('pointermove', e => {
   if (!live || e.pointerId !== live.id) return;
   if (live.type === 'pen') penAt = Date.now();
   if (live.kind === 'erase') { for (const ev of events(e)) eraseAt(ptIn(ev, live.r)); return; }
+  if (live.kind === 'laser') { const pts = []; for (const ev of events(e)) pts.push(...ptIn(ev, live.r)); Laser.add('me' + live.lz.id, LASER_COLOR, pts); live.lz.buf.push(...pts); laserSend(); return; }
   if (live.kind === 'cover') { const [x, y] = ptIn(e, live.r), [a, b] = live.o; live.c = [x, y]; strokePath.setAttribute('d', `M${a} ${b}H${x}V${y}H${a}Z`); return; }
   if (live.kind === 'shape') { const [x, y] = ptIn(e, live.r); stroke.p = shapePts(mode, live.o[0], live.o[1], x, y, stroke.w); }
   else {
@@ -947,13 +987,14 @@ const endStroke = e => {
   if (ignored.delete(e.pointerId)) return;
   if (pendTouch && e.pointerId === pendTouch.id) { // nur angetippt
     const p0 = pendTouch; pendTouch = null; touches.delete(e.pointerId);
-    if (e.type !== 'pointerup' || penActive() || !fingerDraws()) return;
+    if (e.type !== 'pointerup' || penActive() || !(fingerDraws() || mode === 'laser')) return;
     beginStroke(p0.ev); return endStroke(e);       // Punkt setzen bzw. Antippen beim Radierer/Lasso
   }
   if (touches.delete(e.pointerId) && pinch) { if (touches.size < 2) { pinch = null; if (zoomBy === 'p') { zoomBy = null; zoomDone(); } } return; }
   if (pan && e.pointerId === pan.id) return endPan(e);
   if (!live || e.pointerId !== live.id) return;
   if (live.type === 'pen') penAt = Date.now();
+  if (live.kind === 'laser') { laserSend(true); Laser.end('me' + live.lz.id); live = null; return; } // nichts speichern
   const { kind, q, o, c } = live, byTouch = live.type === 'touch'; cancelAnimationFrame(live.raf); live = null;
   if (kind === 'erase') return;
   let s = stroke; const el = strokePath; stroke = strokePath = null;
@@ -990,6 +1031,7 @@ function usePen(i) { const p = pens()[i] || pens()[0]; state.ui.penIdx = pens().
 const ICONS = {
   text: '<path d="M6 5h12M12 5v14M9.5 19h5"/>',
   lasso: '<ellipse cx="12" cy="10" rx="8" ry="5.5" stroke-dasharray="2.6 2.4"/><path d="M8.5 15c-1 1.6-.6 3.3.9 4.2 1.2.7 2.6.4 3.1-.8"/>',
+  laser: '<circle cx="6.5" cy="17.5" r="2.5"/><path d="M8.5 15.5 19 5M14 4.5l1.2 2.3M19.5 9l-2.3-1.2M12 8.5l-1-1.5M16 12.5l1.5 1"/>',
   cover: '<rect x="3.5" y="6" width="17" height="12" rx="2" stroke-dasharray="2.6 2.2"/><rect x="7" y="9.5" width="10" height="5" rx="1" style="fill:currentColor;stroke:none;opacity:.5"/>',
   shapes: '<rect x="3.5" y="9.5" width="10" height="10" rx="1.5"/><circle cx="15.5" cy="8.5" r="5"/>',
   finger: '<path d="M9 12V5a1.6 1.6 0 0 1 3.2 0v6"/><path d="M12.2 10.5a1.6 1.6 0 0 1 3.2 0V12"/><path d="M15.4 11.5a1.6 1.6 0 0 1 3.2 0V15a6 6 0 0 1-6 6h-.8a6 6 0 0 1-4.9-2.6l-2.4-3.5a1.6 1.6 0 0 1 2.6-1.8L9 15"/>',
@@ -1025,8 +1067,9 @@ function renderDrawTools() {
   const box = $('#drawbar'); if (!box) return;
   const tool = (m, k, title) => `<button class="tool${mode === m ? ' on' : ''}" data-act="mode" data-mode="${m}" title="${title}">${ico(k)}</button>`;
   const drawing = mode === 'pen' || mode === 'marker';
-  const hint = { lasso: 'Striche einkreisen oder antippen', cover: 'Rechteck ziehen · antippen löscht · verdeckt beim Abfragen', erase: (state.ui.pen.erase === 'part' ? 'Radiert nur ein Stück' : 'Radiert ganze Striche') + ' · nochmal tippen für Optionen' }[mode] || (drawing ? 'Gewählten Stift nochmal tippen: Farbe und Stärke' : '');
+  const hint = { laser: 'Zeigen, ohne zu zeichnen – verblasst von selbst' + (nbOf().shared ? ', alle auf dieser Seite sehen es' : ''), lasso: 'Striche einkreisen oder antippen', cover: 'Rechteck ziehen · antippen löscht · verdeckt beim Abfragen', erase: (state.ui.pen.erase === 'part' ? 'Radiert nur ein Stück' : 'Radiert ganze Striche') + ' · nochmal tippen für Optionen' }[mode] || (drawing ? 'Gewählten Stift nochmal tippen: Farbe und Stärke' : '');
   box.innerHTML = tool('text', 'text', 'Tippen und Auswählen (Esc)') + tool('lasso', 'lasso', 'Lasso: Gezeichnetes auswählen, verschieben, vergrößern')
+    + tool('laser', 'laser', 'Laserpointer: zeigen, ohne zu zeichnen – andere auf der Seite sehen es live')
     + tool('cover', 'cover', 'Abdecken: Rechteck über Handschrift oder Folie – wird beim Abfragen verdeckt')
     + '<span class="sep"></span><div class="rack">'
     + `<button class="penbtn eraser${mode === 'erase' ? ' on' : ''}" data-act="mode" data-mode="erase" title="Radierer (nochmal tippen: ganzer Strich oder nur ein Stück)">${ERASER}</button>`

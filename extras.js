@@ -59,7 +59,7 @@ const Hist = (() => {
   };
 })();
 function pageLeaving() { Hist.leave(); }
-function pageShown() { setSel(null); Hist.enter(); if (typeof Share !== 'undefined') Share.page(); }
+function pageShown() { setSel(null); Laser.clear(); Hist.enter(); if (typeof Share !== 'undefined') Share.page(); }
 
 // ---------- Versionsverlauf (pro Gerät) ----------
 // Bevor eine Seite geändert wird, wird ihr alter Stand aufgehoben – höchstens alle 10 Minuten einer.

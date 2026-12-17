@@ -315,6 +315,13 @@ const Share = (() => {
   function onOp(nb, op) {
     if (!op || !op.u || op.dv === DEV || (!op.dv && op.u === me?.id)) return; // nur eigene Nachrichten dieses Geräts überspringen
     if (roleOf(nb.id, op.u) === 'read') return; // Nur-Lesen-Mitglieder dürfen nichts ändern
+    if (op.k === 'lz') { // Laserpointer der anderen: nur anzeigen, nie speichern
+      if (pageOf().id !== op.p || curBook() !== nb) return;
+      const id = 'lz' + String(op.dv || op.u) + String(op.id || ''), c = presence.get(nb.id)?.get(op.dv)?.c || '#ff2d55';
+      const pts = (Array.isArray(op.pts) ? op.pts : []).slice(0, 4000).map(Number).filter(Number.isFinite);
+      if (pts.length >= 2) Laser.add(id, c, pts); if (op.end) Laser.end(id);
+      return;
+    }
     if (op.k === 'saved') return syncSoon(300);
     if (op.k === 'st' || op.k === 'new') return syncSoon(2500);
     if (op.k !== 'pd') return;
@@ -488,6 +495,11 @@ const Share = (() => {
     if (nb) { ensureIds(pageOf()); if (!sent.has(pageOf().id)) sent.set(pageOf().id, clone(strip(pageOf()))); }
     myEdit = null; track(); showPeople(); applyLocks();
   }
+  function laser(id, pts, end) { // eigene Laserspur an alle auf derselben Seite
+    const nb = curBook(); if (!canEdit(nb)) return;
+    const ch = chans.get(nb.id); if (!ch?.joined) return;
+    ch.bcast('op', { u: me?.id, dv: DEV, k: 'lz', p: pageOf().id, id, pts: pts.map(v => Math.round(v * 10) / 10), end });
+  }
   function menuItems(nb) {
     if (!nb.shared) return [{ label: '👥 Teilen …', fn: () => shareNotebook(nb) }];
     return [{ label: nb.shared.role === 'owner' ? '👥 Mitglieder und Einladen …' : '👥 Mitglieder …', fn: () => dialog(nb) }];
@@ -504,6 +516,6 @@ const Share = (() => {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) syncAll(); });
     addEventListener('online', () => syncAll());
   }
-  return { start, local, page, menuItems, dialog, bookFolder, sync: syncAll, books, folders: () => books().map(n => n.id),
+  return { start, local, page, menuItems, laser, dialog, bookFolder, sync: syncAll, books, folders: () => books().map(n => n.id),
     _t: { mergePage, mergeList, mergeStruct, diffPage, applyDiff, info: () => ({ myEdit, me: me?.id, pres: [...presence].map(([k, v]) => [k, [...v]]), chans: [...chans].map(([k, c]) => [k, c.joined]) }) } };
 })();

@@ -274,6 +274,14 @@ body.locked #pagehead,body.locked #zoombox,body.locked #backlinks{display:none}
 .sharebox .link input{width:100%}
 body.readonly #addSec,body.readonly #addPage,body.readonly .rb[data-rb=start],body.readonly .rb[data-rb=insert],body.readonly .rb[data-rb=draw],body.readonly .bh,body.readonly .br{display:none!important}
 
+/* Laserpointer */
+#laser{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:8}
+#laser path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+#laser .lz-halo{stroke-width:14;stroke-opacity:.28}
+#laser .lz-core{stroke-width:4}
+#laser .lz-dot{stroke:#fff;stroke-width:2.5}
+#canvas.drawing.laser-on{cursor:crosshair}
+
 /* Zeichen-Werkzeugleiste */
 #toolbar #drawbar{flex-wrap:nowrap;gap:4px;align-items:center;flex:1;min-width:0}
 #drawbar>*{flex-shrink:0}
@@ -326,7 +334,7 @@ body.readonly #addSec,body.readonly #addPage,body.readonly .rb[data-rb=start],bo
 @media print{
   html,body{overflow:visible;height:auto;background:#fff}
   #main{margin:0!important;border-radius:0!important;box-shadow:none!important}
-  #toolbar,#nav,#toasts,#overlay,.bh,.br,.cover{display:none!important}
+  #toolbar,#nav,#toasts,#overlay,.bh,.br,.cover,#laser{display:none!important}
   #app,#body,#main,#scroller{display:block;overflow:visible;height:auto}
   .block{border-color:transparent!important}
 }
