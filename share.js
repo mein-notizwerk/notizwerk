@@ -260,7 +260,11 @@ const Share = (() => {
       ws = new WebSocket(c.url.replace(/^http/, 'ws') + '/realtime/v1/websocket?apikey=' + enc(c.key) + '&vsn=1.0.0');
       ws.onopen = () => { open = true; retry = 0; lastMsg = Date.now(); for (const t of topics.keys()) join(t); hb = setInterval(() => send('phoenix', 'heartbeat', {}), 20e3); };
       ws.onmessage = e => { lastMsg = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } const ch = topics.get(m.topic); if (!ch) return;
-        if (m.event === 'phx_reply' && m.ref === ch.jref) { ch.joined = m.payload?.status === 'ok'; if (ch.joined) ch.onJoin?.(); else console.warn('Live-Kanal:', m.payload); }
+        if (m.event === 'phx_reply' && m.ref === ch.jref) {
+          ch.joined = m.payload?.status === 'ok';
+          if (ch.joined) { ch.tries = 0; ch.onJoin?.(); }
+          else { console.warn('Live-Kanal:', JSON.stringify(m.payload)); ch.tries = (ch.tries || 0) + 1; setTimeout(() => topics.has(m.topic) && !ch.joined && join(m.topic), Math.min(30e3, 2000 * ch.tries)); } // z. B. direkt nach der Anmeldung: erneut versuchen
+        }
         else if (m.event === 'phx_error' || m.event === 'phx_close') { ch.joined = false; setTimeout(() => topics.has(m.topic) && join(m.topic), 3000); }
         else ch.on(m); };
       ws.onclose = () => { open = false; clearInterval(hb); ws = null; for (const ch of topics.values()) ch.joined = false; if (topics.size) setTimeout(connect, Math.min(30e3, 1000 * 2 ** retry++)); };
