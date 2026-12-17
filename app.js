@@ -452,31 +452,49 @@ function fitCanvas() {
   zoombox.style.width = Math.ceil(w * Z) + 'px'; zoombox.style.height = Math.ceil(hh * Z) + 'px';
 }
 // Zoom: hält den Punkt unter (cx, cy) fest
-function setZoom(z, cx, cy) {
+function setZoom(z, cx, cy, quick) {
   z = Math.max(.4, Math.min(4, z)); if (Math.abs(z - Z) < .004) return;
   const sr = scroller.getBoundingClientRect(), r = canvas.getBoundingClientRect();
   if (cx == null) { cx = sr.left + sr.width / 2; cy = sr.top + sr.height / 2; }
   const px = (cx - r.left) / Z, py = (cy - r.top) / Z;
-  Z = z; canvas.style.transform = z === 1 ? '' : `scale(${z})`; fitCanvas();
+  Z = z; canvas.style.transform = z === 1 ? '' : `scale(${z})`;
+  if (quick) { zoombox.style.width = Math.ceil(Math.max(canvas.offsetWidth * Z, scroller.clientWidth)) + 'px'; zoombox.style.height = Math.ceil(canvas.offsetHeight * Z) + 'px'; } // während der Geste: nur die Fläche anpassen
+  else fitCanvas();
   const n = canvas.getBoundingClientRect();
   scroller.scrollLeft += n.left + px * z - cx; scroller.scrollTop += n.top + py * z - cy;
   $('#zoomLbl').textContent = Math.round(z * 100) + ' %';
 }
 scroller.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom(Z * Math.exp(-e.deltaY / 200), e.clientX, e.clientY); }, { passive: false });
+// Zoom während einer Geste: höchstens einmal pro Bild, die Seite wird erst am Ende neu vermessen
+let zq = null, zEndT = null;
+function zoomSoon(z, x, y) { const first = !zq; zq = { z, x, y }; if (first) requestAnimationFrame(() => { const q = zq; zq = null; if (q) setZoom(q.z, q.x, q.y, true); }); }
+function zoomDone() { clearTimeout(zEndT); zEndT = setTimeout(() => { const q = zq; zq = null; if (q) setZoom(q.z, q.x, q.y, true); fitCanvas(); }, 60); } // letzten Schritt nie verlieren
 // Zwei-Finger-Zoom: nur die Notizseite vergrößern, nie die ganze App (Leisten, Navigation).
 // Safari (iPad, iPhone, Mac-Trackpad) meldet die Geste als gesture*-Ereignis – abfangen verhindert den Seiten-Zoom des Browsers.
+// In Safari steuert allein diese Geste den Zoom (in jedem Modus); andere Browser nutzen die Fingerabstände weiter unten.
+const GESTURES = 'ongesturestart' in window;
 let gz = null;
 const onPage = t => t instanceof Node && scroller.contains(t);
-document.addEventListener('gesturestart', e => { e.preventDefault(); gz = onPage(e.target) ? { z: Z } : null; }, { passive: false });
-document.addEventListener('gesturechange', e => { e.preventDefault(); if (gz && !pinch) setZoom(gz.z * e.scale, e.clientX, e.clientY); }, { passive: false });
-document.addEventListener('gestureend', e => { e.preventDefault(); gz = null; }, { passive: false });
+document.addEventListener('gesturestart', e => {
+  e.preventDefault();
+  gz = onPage(e.target) && !penActive() && !ignored.size ? { z: Z, x: e.clientX, y: e.clientY, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop } : null; // Handballen beim Schreiben zoomt nicht
+  if (gz) { if (live && live.type !== 'pen') dropStroke(); pan = null; pendTouch = null; }
+}, { passive: false });
+document.addEventListener('gesturechange', e => {
+  e.preventDefault(); if (!gz) return;
+  if (penActive()) { gz = null; return; }
+  if (canvas.classList.contains('drawing')) { scroller.scrollLeft -= e.clientX - gz.x; scroller.scrollTop -= e.clientY - gz.y; } // im Zeichenmodus verschiebt sonst niemand die Seite
+  gz.x = e.clientX; gz.y = e.clientY;
+  zoomSoon(gz.z * e.scale, e.clientX, e.clientY);
+}, { passive: false });
+document.addEventListener('gestureend', e => { e.preventDefault(); if (gz) zoomDone(); gz = null; }, { passive: false });
 // Andere Browser mit Touch (z. B. Chrome auf Android): Abstand der zwei Finger auswerten
 if (!('ongesturestart' in window)) {
   let tz = null;
   const two = e => { const [a, b] = e.touches; return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }; };
   scroller.addEventListener('touchstart', e => { if (e.touches.length === 2 && !pinch) { tz = { ...two(e), z: Z }; e.preventDefault(); } }, { passive: false });
-  scroller.addEventListener('touchmove', e => { if (!tz || e.touches.length !== 2 || pinch) return; e.preventDefault(); const t = two(e); scroller.scrollLeft -= t.x - tz.x; scroller.scrollTop -= t.y - tz.y; tz.x = t.x; tz.y = t.y; setZoom(tz.z * t.d / tz.d, t.x, t.y); }, { passive: false });
-  scroller.addEventListener('touchend', e => { if (e.touches.length < 2) tz = null; });
+  scroller.addEventListener('touchmove', e => { if (!tz || e.touches.length !== 2 || pinch) return; e.preventDefault(); const t = two(e); scroller.scrollLeft -= t.x - tz.x; scroller.scrollTop -= t.y - tz.y; tz.x = t.x; tz.y = t.y; zoomSoon(tz.z * t.d / tz.d, t.x, t.y); }, { passive: false });
+  scroller.addEventListener('touchend', e => { if (e.touches.length < 2 && tz) { tz = null; zoomDone(); } });
 }
 addEventListener('resize', () => state && fitCanvas());
 // linke obere Ecke des sichtbaren Bereichs in Seiten-Koordinaten
@@ -801,6 +819,28 @@ function setFinger(v) { fingerPref = v; try { localStorage.setItem('notizwerk:fi
 // live = laufender Strich/Radierer/Lasso (ein Zeiger), pan = Finger verschiebt die Seite, pinch = zwei Finger zoomen
 let stroke = null, strokePath = null, live = null, pan = null, pinch = null, penAt = 0;
 const touches = new Map();
+// Handballen-Erkennung (Apple Pencil):
+// – Bis PALM_MS nach der letzten Stiftbewegung (auch Schweben) gilt jede Berührung als Handballen.
+// – Setzt der Stift auf, werden alle schon liegenden Berührungen bis zum Abheben ignoriert.
+// – Ein Finger zeichnet/verschiebt erst nach kurzer Bewegung oder Pause; was ein Handballen kurz vor dem Stift gemalt hat, wird entfernt.
+const PALM_MS = 1200, HOLD_MS = 110, HOLD_PX = 6, RETRACT_MS = 600;
+const ignored = new Set(), touchMade = [];
+let pendTouch = null;
+const penActive = () => live?.type === 'pen' || Date.now() - penAt < PALM_MS;
+const bigContact = e => (e.width > 1 && e.width >= 44) || (e.height > 1 && e.height >= 44); // nur wenn der Browser echte Kontaktgrößen liefert
+document.addEventListener('pointermove', e => { if (e.pointerType === 'pen') penAt = Date.now(); }, { passive: true, capture: true });
+document.addEventListener('pointerdown', e => { if (e.pointerType === 'pen') penAt = Date.now(); }, { passive: true, capture: true });
+function penTakeover() {
+  // Hat ein Handballen gerade erst gezoomt oder verschoben, wird das zurückgenommen
+  const g = [pinch, gz, pan].find(x => x && Date.now() - x.at < RETRACT_MS * 2);
+  if (g) { zq = null; if (g.z != null && Math.abs(g.z - Z) > .004) setZoom(g.z, null, null, true); scroller.scrollLeft = g.sl; scroller.scrollTop = g.st; if (g.z != null) zoomDone(); }
+  pan = null; pinch = null; gz = null; pendTouch = null;
+  for (const id of touches.keys()) ignored.add(id); touches.clear();
+  if (live && live.type !== 'pen') dropStroke();
+  const now = Date.now(), recent = new Set(touchMade.filter(t => now - t.at < RETRACT_MS).map(t => t.s)); touchMade.length = 0;
+  if (recent.size) { const p = pageOf(), n = p.strokes.length; p.strokes = p.strokes.filter(s => !recent.has(s)); if (p.strokes.length !== n) { renderInk(); touch(p); } }
+}
+const fakeDown = (e) => ({ pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY, pressure: e.pressure, preventDefault() { } });
 const ptIn = (e, r) => [r1((e.clientX - r.left) / Z), r1((e.clientY - r.top) / Z)];
 const events = e => { const c = e.getCoalescedEvents?.(); return c && c.length ? c : [e]; };
 function drawLive() {
@@ -830,31 +870,43 @@ ink.addEventListener('pointerdown', e => {
   if (mode === 'text' || e.button !== 0 || window.nwRO) return;
   const type = e.pointerType;
   if (type === 'pen') {
-    penAt = Date.now(); pan = null;
+    penAt = Date.now();
     if (fingerPref === null) { setFinger('scroll'); toast('Stift erkannt – mit dem Finger verschiebst du jetzt die Seite.'); }
-    if (live && live.type !== 'pen') dropStroke();           // Handballen hat vor dem Stift aufgesetzt
-  } else if (type === 'touch') {
-    e.preventDefault();
-    if (live?.type === 'pen' || Date.now() - penAt < 400) return; // Handballen neben dem Stift ignorieren
-    try { ink.setPointerCapture(e.pointerId); } catch { }
-    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (touches.size === 2) {                                 // zwei Finger: zoomen und verschieben
-      if (live) dropStroke(); pan = null;
-      const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: Z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
-    }
-    if (touches.size > 1) return;
-    if (!fingerDraws()) { if (!live) pan = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: 0, vy: 0, t: e.timeStamp }; return; }
+    penTakeover();                                            // Handballen, der schon liegt oder eben gemalt hat, zählt nicht
+    if (live) return;
+    return beginStroke(e);
   }
-  if (live) return;                                           // nur ein Strich gleichzeitig
+  if (type === 'touch') {
+    e.preventDefault(); try { ink.setPointerCapture(e.pointerId); } catch { }
+    if (penActive() || bigContact(e) || live?.type === 'pen') { ignored.add(e.pointerId); return; } // Handballen
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {                                  // zwei Finger: zoomen und verschieben – nichts zeichnen
+      if (live) dropStroke(); pan = null; pendTouch = null;
+      if (!GESTURES) { const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: Z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop }; }
+      return;
+    }
+    if (live) return;
+    pendTouch = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, ev: fakeDown(e) }; // erst nach kurzer Bewegung/Pause loslegen
+    return;
+  }
+  if (live) return;                                           // Maus: sofort, nur ein Strich gleichzeitig
   beginStroke(e);
 });
 ink.addEventListener('pointermove', e => {
+  if (ignored.has(e.pointerId)) return;
   const tc = touches.get(e.pointerId); if (tc) { tc.x = e.clientX; tc.y = e.clientY; }
+  if (pendTouch && e.pointerId === pendTouch.id) {
+    if (penActive()) { ignored.add(e.pointerId); touches.delete(e.pointerId); pendTouch = null; return; }
+    if (Math.hypot(e.clientX - pendTouch.x, e.clientY - pendTouch.y) < HOLD_PX && e.timeStamp - pendTouch.t < HOLD_MS) return;
+    const p0 = pendTouch; pendTouch = null;
+    if (fingerDraws()) beginStroke(p0.ev); else pan = { id: p0.id, x: p0.x, y: p0.y, vx: 0, vy: 0, t: e.timeStamp, at: Date.now(), sl: scroller.scrollLeft, st: scroller.scrollTop };
+  }
   if (pinch) {
     if (!tc || touches.size < 2) return;
+    if (live?.type === 'pen') { pinch = null; return; }
     const [a, b] = [...touches.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
     scroller.scrollLeft -= cx - pinch.cx; scroller.scrollTop -= cy - pinch.cy; pinch.cx = cx; pinch.cy = cy;
-    return setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy);
+    return zoomSoon(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, cx, cy);
   }
   if (pan && e.pointerId === pan.id) {
     const dx = e.clientX - pan.x, dy = e.clientY - pan.y, dt = Math.max(1, e.timeStamp - pan.t);
@@ -886,11 +938,17 @@ function endPan(e) {
   step();
 }
 const endStroke = e => {
-  if (touches.delete(e.pointerId) && pinch) { if (touches.size < 2) pinch = null; return; }
+  if (ignored.delete(e.pointerId)) return;
+  if (pendTouch && e.pointerId === pendTouch.id) { // nur angetippt
+    const p0 = pendTouch; pendTouch = null; touches.delete(e.pointerId);
+    if (e.type !== 'pointerup' || penActive() || !fingerDraws()) return;
+    beginStroke(p0.ev); return endStroke(e);       // Punkt setzen bzw. Antippen beim Radierer/Lasso
+  }
+  if (touches.delete(e.pointerId) && pinch) { if (touches.size < 2) { pinch = null; zoomDone(); } return; }
   if (pan && e.pointerId === pan.id) return endPan(e);
   if (!live || e.pointerId !== live.id) return;
   if (live.type === 'pen') penAt = Date.now();
-  const { kind, q, o, c } = live; cancelAnimationFrame(live.raf); live = null;
+  const { kind, q, o, c } = live, byTouch = live.type === 'touch'; cancelAnimationFrame(live.raf); live = null;
   if (kind === 'erase') return;
   let s = stroke; const el = strokePath; stroke = strokePath = null;
   if (kind === 'lasso') { el.remove(); return finishLasso(q); }
@@ -901,6 +959,7 @@ const endStroke = e => {
   if (kind === 'draw') s = thinStroke(s);
   el.replaceWith(strokeEl(s));
   const p = pageOf(); p.strokes = [...p.strokes, s]; touch(p);
+  if (byTouch) { touchMade.push({ s, at: Date.now() }); if (touchMade.length > 20) touchMade.shift(); }
   if (mx + 300 > canvas.offsetWidth || my + 500 > canvas.offsetHeight) fitCanvas();
 };
 ink.addEventListener('pointerup', endStroke); ink.addEventListener('pointercancel', endStroke);
