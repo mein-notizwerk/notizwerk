@@ -1,1 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#3b5bdb"/><path d="M19 46V18h5l16 19V18h5v28h-5L24 27v19z" fill="#fff"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><clipPath id="r"><rect width="1024" height="1024" rx="232"/></clipPath><g clip-path="url(#r)"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4338ca"/><stop offset=".52" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/></linearGradient>
+<radialGradient id="g1" cx=".18" cy=".12" r=".62"><stop offset="0" stop-color="#ffffff" stop-opacity=".38"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<radialGradient id="g2" cx=".88" cy=".92" r=".55"><stop offset="0" stop-color="#ffb020" stop-opacity=".55"/><stop offset="1" stop-color="#ffb020" stop-opacity="0"/></radialGradient>
+<linearGradient id="pen" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffd36b"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+<filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#1e0b4b" flood-opacity=".5"/></filter>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<rect width="1024" height="1024" fill="url(#g1)"/>
+<rect width="1024" height="1024" fill="url(#g2)"/>
+<g transform="rotate(-8 512 540)" filter="url(#sh)">
+<path d="M322 212h300l124 124v432a40 40 0 0 1-40 40H322a40 40 0 0 1-40-40V252a40 40 0 0 1 40-40z" fill="#ffffff"/>
+<path d="M622 212v86a38 38 0 0 0 38 38h86z" fill="#ddd3ff"/>
+<path d="M352 520h236" stroke="#ffd36b" stroke-width="50" stroke-linecap="round" opacity=".85"/>
+<path d="M352 430h300M352 520h300M352 610h196" stroke="#a78bfa" stroke-width="26" stroke-linecap="round"/>
+</g>
+<g transform="translate(700 640) rotate(38)" filter="url(#sh)">
+<rect x="-38" y="-360" width="76" height="320" rx="22" fill="url(#pen)"/>
+<rect x="-38" y="-360" width="76" height="70" rx="22" fill="#1e1b4b"/>
+<rect x="-38" y="-70" width="76" height="34" fill="#fde68a"/>
+<path d="M-38 -38h76L0 64z" fill="#fff4d6"/>
+<path d="M-14 26h28L0 64z" fill="#1e1b4b"/>
+</g>
+<path d="M800 170c10 58 26 70 82 80c-56 10-72 22-82 80c-10-58-26-70-82-80c56-10 72-22 82-80z" fill="#ffffff"/>
+<path d="M196 744c6 32 15 40 48 46c-33 6-42 14-48 46c-6-32-15-40-48-46c33-6 42-14 48-46z" fill="#ffe08a"/>
+</g></svg>
