@@ -200,7 +200,7 @@ function menu(anchor, items) {
     if (it.head) { m.append(h(`<div class="head">${esc(it.head)}</div>`)); continue; }
     if (it.swatches) {
       const row = h('<div class="swatches"></div>');
-      for (const c of it.swatches) { const b = document.createElement('button'); b.style.background = c === 'auto' ? 'var(--fg)' : c; b.onclick = () => { closeMenu(); it.fn(c); }; row.append(b); }
+      for (const c of it.swatches) { const b = document.createElement('button'); b.style.background = c === 'auto' ? 'var(--fg)' : c; if (it.sel && c.toLowerCase() === String(it.sel).toLowerCase()) b.className = 'on'; b.onclick = () => { closeMenu(); it.fn(c); }; row.append(b); }
       m.append(row); continue;
     }
     const b = document.createElement('button'); b.className = 'mi' + (it.danger ? ' danger' : '') + (it.checked ? ' checked' : ''); b.textContent = it.label;
@@ -1024,8 +1024,18 @@ const DEFAULT_PENS = [
   { k: 'pen', c: 'auto', w: 2.5 }, { k: 'pen', c: '#3b5bdb', w: 2.5 }, { k: 'pen', c: '#e5484d', w: 2.5 }, { k: 'pen', c: '#2b9a66', w: 2.5 },
   { k: 'marker', c: '#f5c400', w: 2.5 }, { k: 'marker', c: '#22c3e6', w: 2.5 }, { k: 'marker', c: '#3ddc5a', w: 2.5 }, { k: 'marker', c: '#f29ad8', w: 2.5 }
 ];
-const PEN_COLORS = ['auto', '#3b5bdb', '#0c8599', '#2b9a66', '#e8890c', '#e5484d', '#c2298a', '#8e4ec6', '#6b7280'];
-const MARK_COLORS = ['#f5c400', '#ff9f43', '#22c3e6', '#3ddc5a', '#9be36b', '#f29ad8', '#c9a7ff'];
+// Farbpaletten wie bei OneNote: drei Reihen Stiftfarben, zwei Reihen Textmarker (+ „Weitere Farben…“)
+const PEN_COLORS = ['auto', '#6b7280', '#9aa0a6', '#7a4a2a', '#b4532a', '#e8590c', '#f59f00', '#f5c400',
+  '#94c11f', '#2b9a66', '#0b6e4f', '#0c8599', '#22b8cf', '#3b82f6', '#3b5bdb', '#1e2a78',
+  '#6741d9', '#8e4ec6', '#c2298a', '#f06595', '#e5484d', '#b91c1c', '#7f1d1d', '#ffffff'];
+const MARK_COLORS = ['#f5c400', '#ffe066', '#ff9f43', '#ffd8a8', '#ff6b6b', '#f29ad8', '#e599f7', '#c9a7ff',
+  '#91a7ff', '#a5d8ff', '#22c3e6', '#66d9e8', '#3ddc5a', '#9be36b', '#c0eb75', '#ced4da'];
+function pickColor(cur, fn) { // freie Farbwahl über den Farbwähler des Systems
+  const inp = document.createElement('input'); inp.type = 'color'; inp.value = /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#000000';
+  inp.style.cssText = 'position:fixed;left:50%;top:40%;width:1px;height:1px;opacity:0;border:0;padding:0';
+  inp.onchange = () => { fn(inp.value); inp.remove(); }; inp.onblur = () => setTimeout(() => inp.remove(), 1000);
+  document.body.append(inp); inp.click();
+}
 const pens = () => { if (!Array.isArray(state.ui.pens) || !state.ui.pens.length) state.ui.pens = DEFAULT_PENS.map(p => ({ ...p })); return state.ui.pens; };
 function usePen(i) { const p = pens()[i] || pens()[0]; state.ui.penIdx = pens().indexOf(p); state.ui.pen.color = p.c; state.ui.pen.width = p.w; return p.k; }
 const ICONS = {
@@ -1074,7 +1084,9 @@ function penMenu(anchor, i) {
   const upd = ch => { Object.assign(p, ch); usePen(i); renderDrawTools(); save(); };
   menu(anchor, [
     { head: p.k === 'marker' ? 'Textmarker' : 'Stift' },
-    { swatches: p.k === 'marker' ? MARK_COLORS : PEN_COLORS, fn: c => upd({ c }) },
+    { swatches: p.k === 'marker' ? MARK_COLORS : PEN_COLORS, sel: p.c, fn: c => upd({ c }) },
+    { label: 'Weitere Farben…', fn: () => pickColor(p.c, c => upd({ c })) },
+    '-',
     ...W.map(([label, w]) => ({ label, checked: p.w === w, fn: () => upd({ w }) })),
     '-',
     { label: p.k === 'marker' ? 'Zum Stift machen' : 'Zum Textmarker machen', fn: () => { upd({ k: p.k === 'marker' ? 'pen' : 'marker', c: p.k === 'marker' ? 'auto' : MARK_COLORS[0], w: 2.5 }); setMode(p.k); } },
