@@ -1038,13 +1038,37 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>'
 };
 const ico = (k, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24">${ICONS[k]}</svg>`;
-function penSvg(p) { // senkrechter Stift bzw. Textmarker, Spitze nach oben
-  const c = p.c === 'auto' ? 'var(--fg)' : p.c;
-  return p.k === 'marker'
-    ? `<svg class="pensvg" viewBox="0 0 28 64"><path d="M8 17V8l12-5v14Z" fill="${c}"/><rect x="5" y="16" width="18" height="48" rx="3" fill="${c}" opacity=".45"/><rect x="5" y="16" width="18" height="48" rx="3" fill="none" stroke="rgba(0,0,0,.18)"/><rect x="5" y="16" width="18" height="6" fill="${c}"/></svg>`
-    : `<svg class="pensvg" viewBox="0 0 28 64"><path d="M7.5 18 14 2l6.5 16Z" fill="var(--paper)" stroke="rgba(0,0,0,.18)"/><path d="M11.6 8 14 2l2.4 6Z" fill="${c}"/><rect x="6" y="17" width="16" height="47" rx="3" fill="var(--paper)" stroke="rgba(0,0,0,.18)"/><rect x="6" y="17" width="16" height="${Math.round(4 + p.w * 1.6)}" fill="${c}"/></svg>`;
+// Stifte in der Ablage als plastische Grafik: runder Schaft mit Glanzlicht, Metallring, Clip, schattierte Spitze.
+// Die Verläufe liegen einmal im Dokument und werden von allen Stift-Grafiken benutzt.
+function penDefs() {
+  if (document.getElementById('nwPenDefs')) return;
+  const s = document.createElementNS(SVGNS, 'svg'); s.id = 'nwPenDefs'; s.setAttribute('width', 0); s.setAttribute('height', 0); s.setAttribute('aria-hidden', 'true'); s.style.position = 'absolute';
+  s.innerHTML = `<defs>
+<linearGradient id="nwRound" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".42"/><stop offset=".2" stop-color="#fff" stop-opacity=".08"/><stop offset=".33" stop-color="#fff" stop-opacity=".6"/><stop offset=".45" stop-color="#fff" stop-opacity=".1"/><stop offset=".78" stop-color="#000" stop-opacity=".14"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient>
+<linearGradient id="nwMetal" x1="0" x2="1"><stop offset="0" stop-color="#596070"/><stop offset=".28" stop-color="#f3f5f9"/><stop offset=".5" stop-color="#b3b9c6"/><stop offset=".72" stop-color="#e6e9f0"/><stop offset="1" stop-color="#626879"/></linearGradient>
+<linearGradient id="nwWood" x1="0" x2="1"><stop offset="0" stop-color="#b98f61"/><stop offset=".38" stop-color="#f8e4c4"/><stop offset="1" stop-color="#a77c4f"/></linearGradient>
+<linearGradient id="nwDown" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
+</defs>`;
+  document.body.append(s);
 }
-const ERASER = '<svg class="pensvg" viewBox="0 0 28 64"><rect x="5" y="6" width="18" height="58" rx="4" fill="var(--paper)" stroke="rgba(0,0,0,.18)"/><path d="M5 18V10a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z" fill="#f2899b"/></svg>';
+function penSvg(p) { // senkrechter Stift bzw. Textmarker, Spitze nach oben
+  penDefs();
+  const c = p.c === 'auto' ? 'var(--fg)' : p.c;
+  if (p.k === 'marker') return `<svg class="pensvg" viewBox="0 0 28 64">
+<path d="M8 15V8.6L20 3.4V15Z" fill="${c}"/><path d="M8 15V8.6L20 3.4V15Z" fill="url(#nwRound)"/><path d="M8 8.6 20 3.4v1.8L8 10.4Z" fill="#fff" opacity=".45"/>
+<rect x="5" y="13.5" width="18" height="7.5" rx="2" fill="${c}"/><rect x="5" y="13.5" width="18" height="7.5" rx="2" fill="url(#nwRound)"/><rect x="5" y="13.5" width="18" height="7.5" rx="2" fill="#000" opacity=".12"/>
+<rect x="3.5" y="20" width="21" height="44" rx="5" fill="${c}"/><rect x="3.5" y="31" width="21" height="11" fill="#fff" opacity=".6"/><rect x="3.5" y="20" width="21" height="44" rx="5" fill="url(#nwRound)"/><rect x="3.5" y="20" width="21" height="44" rx="5" fill="url(#nwDown)"/></svg>`;
+  const band = Math.round(3 + p.w * 1.4); // breiterer Farbring = dickerer Strich
+  return `<svg class="pensvg" viewBox="0 0 28 64">
+<path d="M8.4 19.5 14 3.2l5.6 16.3Z" fill="url(#nwWood)"/><path d="M8.4 19.5 14 3.2l5.6 16.3Z" fill="url(#nwRound)" opacity=".7"/><path d="M12.2 8.4 14 3.2l1.8 5.2q-1.8 .9-3.6 0Z" fill="${c}"/>
+<rect x="6" y="18.5" width="16" height="5" rx="1.2" fill="url(#nwMetal)"/>
+<rect x="6" y="23" width="16" height="41" rx="2.6" fill="${c}"/><rect x="6" y="24" width="16" height="${band}" fill="#fff" opacity=".22"/><rect x="6" y="23" width="16" height="41" rx="2.6" fill="url(#nwRound)"/><rect x="6" y="23" width="16" height="41" rx="2.6" fill="url(#nwDown)"/>
+<rect x="17.4" y="27" width="2.8" height="21" rx="1.4" fill="url(#nwMetal)"/><circle cx="18.8" cy="28.4" r="1.6" fill="url(#nwMetal)"/></svg>`;
+}
+const ERASER = `<svg class="pensvg" viewBox="0 0 28 64">
+<path d="M6 19V9.5a5.5 5.5 0 0 1 5.5-5.5h5a5.5 5.5 0 0 1 5.5 5.5V19Z" fill="#f28ea1"/><path d="M6 19V9.5a5.5 5.5 0 0 1 5.5-5.5h5a5.5 5.5 0 0 1 5.5 5.5V19Z" fill="url(#nwRound)"/>
+<rect x="5" y="17.5" width="18" height="12" rx="1.6" fill="url(#nwMetal)"/><path d="M5 21.5h18M5 25.5h18" stroke="#000" stroke-opacity=".2" stroke-width=".8"/>
+<rect x="5.5" y="29" width="17" height="35" rx="3" fill="#434a60"/><rect x="5.5" y="29" width="17" height="35" rx="3" fill="url(#nwRound)"/></svg>`;
 function penMenu(anchor, i) {
   const p = pens()[i], W = p.k === 'marker' ? [['Schmal', 1.5], ['Mittel', 2.5], ['Breit', 4]] : [['Sehr fein', 1], ['Fein', 1.5], ['Mittel', 2.5], ['Dick', 4.5], ['Sehr dick', 7]];
   const upd = ch => { Object.assign(p, ch); usePen(i); renderDrawTools(); save(); };
