@@ -1220,7 +1220,7 @@ function palette({ onPick, placeholder, query = '' } = {}) {
       const words = q.split(/\s+/).filter(Boolean);
       for (const x of allPages()) {
         if (isLocked(x.sec)) continue;
-        const t = x.page.title || 'Unbenannte Seite', text = pageText(x.page), tl = t.toLowerCase(), cl = text.toLowerCase();
+        const t = x.page.title || 'Unbenannte Seite', typed = pageText(x.page), hand = Ink.text(x.page), text = hand ? (typed + ' ✎ ' + hand).trim() : typed, tl = t.toLowerCase(), cl = text.toLowerCase();
         if (!words.every(w => tl.includes(w) || cl.includes(w))) continue;
         const ci = words.length ? cl.indexOf(words.find(w => cl.includes(w)) ?? '\0') : -1;
         const from = Math.max(0, ci - 30), snip = ci >= 0 ? (from ? '…' : '') + text.slice(from, from + 110) : text.slice(0, 90);
@@ -1304,12 +1304,22 @@ $('#jsonFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   let data; try { data = JSON.parse(await f.text()); if (!Array.isArray(data.notebooks)) throw 0; } catch { return toast('Das ist keine gültige Notizwerk-Backup-Datei.'); }
   if (!await confirmBox('Backup laden?', 'Alle aktuellen Notizen werden durch den Inhalt des Backups ersetzt.', 'Ersetzen')) return;
+  loadBackup(data);
+};
+// keepShared: gemeinsame Notizbücher nicht zurückdrehen – sonst verlören auch die anderen Mitglieder ihren neueren Stand
+function loadBackup(data, keepShared) {
+  if (keepShared) {
+    const shared = state.notebooks.filter(n => n.shared), ids = new Set(shared.map(n => n.id));
+    data.notebooks = data.notebooks.filter(n => !ids.has(n.id)); data.notebooks.forEach(n => delete n.shared);
+    if (!data.notebooks.length) data.notebooks.push(mkNotebook('Mein Notizbuch'));
+    data.notebooks.push(...shared);
+  }
   data = normalise(data);
   const clean = p => p.blocks.forEach(b => { b.html = sanitize(String(b.html || '')); });
   for (const nb of data.notebooks) for (const s of nb.sections) s.pages.forEach(clean);
   data.trash = data.trash.filter(t => t && t.page && Array.isArray(t.page.blocks)); data.trash.forEach(t => clean(t.page));
   state = data; unlocked.clear(); applyTheme(); renderDrawTools(); render(); save(); Hist.reset(); toast('Backup geladen');
-};
+}
 
 // ---------- Tastatur & Start ----------
 addEventListener('keydown', e => {

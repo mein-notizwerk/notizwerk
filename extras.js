@@ -153,22 +153,27 @@ async function insertPdf(file) {
 }
 $('#pdfFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) insertPdf(f); };
 
-// ---------- Texterkennung in Bildern (läuft auf dem Gerät) ----------
+// ---------- Texterkennung in Bildern (läuft auf dem Gerät) und Handschrift (mit Drive dort, sonst auf dem Gerät) ----------
 async function ocrPage() {
   if (lockedNow()) return;
   await Promise.all($$('.bb img[data-att]', canvas).map(showImg));
-  const imgs = $$('.bb img', canvas).filter(i => !i.alt && i.src); if (!imgs.length) return toast('Auf dieser Seite gibt es kein Bild ohne erkannten Text.');
-  const note = progress('Texterkennung wird geladen …'); let found = 0;
+  const imgs = $$('.bb img', canvas).filter(i => !i.alt && i.src); const p = pageOf(), hand = !!Ink.key(p); if (!imgs.length && !hand) return toast('Auf dieser Seite gibt es keine Handschrift und kein Bild ohne erkannten Text.');
+  const note = progress('Texterkennung wird geladen …'); let found = 0, ht = null, worker = null;
   try {
-    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-    const worker = await Tesseract.createWorker(['deu', 'eng']);
+    if (hand && Drive.on() && !secOf().lock) { note.set('Handschrift wird erkannt …'); ht = await Ink.read(p, b => Drive.ocr(b)).catch(e => (console.warn(e), null)); }
+    if (imgs.length || (hand && ht === null)) {
+      await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+      worker = await Tesseract.createWorker(['deu', 'eng']);
+    }
+    if (hand && ht === null) { note.set('Handschrift wird erkannt …'); ht = await Ink.read(p, async b => (await worker.recognize(b)).data.text); }
     for (let i = 0; i < imgs.length; i++) {
       note.set(`Text wird erkannt … Bild ${i + 1} von ${imgs.length}`);
       const text = (await worker.recognize(imgs[i].src)).data.text.replace(/\s+/g, ' ').trim().slice(0, 5000);
       if (text && imgs[i].isConnected) { imgs[i].alt = text; found++; syncBlock(imgs[i].closest('.bb')); }
     }
-    await worker.terminate();
-    toast(found ? `Text in ${found} ${found === 1 ? 'Bild' : 'Bildern'} erkannt – die Suche findet ihn jetzt.` : 'In den Bildern wurde kein Text gefunden.');
+    await worker?.terminate();
+    if (hand) toast(ht ? `Handschrift erkannt: „${ht.slice(0, 80)}${ht.length > 80 ? '…' : ''}“ – die Suche findet sie jetzt.` : 'In der Handschrift wurde kein Text erkannt.');
+    if (imgs.length) toast(found ? `Text in ${found} ${found === 1 ? 'Bild' : 'Bildern'} erkannt – die Suche findet ihn jetzt.` : 'In den Bildern wurde kein Text gefunden.');
   } catch (e) { console.error(e); toast('Die Texterkennung konnte nicht geladen werden (Internet nötig).'); }
   note.done();
 }
@@ -208,7 +213,10 @@ const Drive = (() => {
   async function put(id, blob, name) { // true = liegt in Drive, null = nicht verbunden
     if (!await token()) return null;
     if (await find(id)) return true;
-    const type = blob.type || 'application/octet-stream', meta = JSON.stringify({ name: name || id, parents: [await folder()], appProperties: { nwid: id } });
+    return upload({ name: name || id, appProperties: { nwid: id } }, blob);
+  }
+  async function upload(info, blob) {
+    const type = blob.type || 'application/octet-stream', meta = JSON.stringify({ ...info, parents: [await folder()] });
     if (blob.size <= 4e6) { // klein: ein einziger Aufruf
       const b = 'nw' + uid() + uid(), body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: ${type}\r\n\r\n`, blob, `\r\n--${b}--`]);
       await g('/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
@@ -220,6 +228,21 @@ const Drive = (() => {
     return true;
   }
   async function get(id) { const fid = await find(id); if (!fid) return null; return (await g(`/drive/v3/files/${fid}?alt=media`)).blob(); }
+  // Automatische Sicherungen (siehe Backup)
+  async function backups() { const r = await g('/drive/v3/files?pageSize=100&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)&q=' + encodeURIComponent("appProperties has { key='nw' and value='backup' } and trashed=false")); return r ? (await r.json()).files || [] : null; }
+  const read = async fid => { const r = await g(`/drive/v3/files/${fid}?alt=media`); return r ? r.json() : null; };
+  const trash = fid => g('/drive/v3/files/' + fid, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+  // Texterkennung: Drive wandelt das Bild in ein Google-Dokument um und erkennt dabei den Text; das Hilfsdokument wird sofort wieder gelöscht.
+  async function ocr(blob) {
+    if (!await token()) return null;
+    const b = 'nw' + uid() + uid(), meta = JSON.stringify({ name: 'Notizwerk-Texterkennung', mimeType: 'application/vnd.google-apps.document', parents: [await folder()] });
+    const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: ${blob.type}\r\n\r\n`, blob, `\r\n--${b}--`]);
+    const up = await g('/upload/drive/v3/files?uploadType=multipart&fields=id&ocrLanguage=de', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+    if (!up) return null;
+    const { id } = await up.json();
+    try { const r = await g(`/drive/v3/files/${id}/export?mimeType=text/plain`); return r ? await r.text() : null; }
+    finally { await g('/drive/v3/files/' + id, { method: 'DELETE' }).catch(e => console.warn('Hilfsdokument:', e)); }
+  }
   function connect() {
     if (!cfg().clientId) return toast('Google Drive ist noch nicht eingerichtet.');
     const state = uid() + uid(); localStorage.setItem('nw:gstate', state);
@@ -245,18 +268,132 @@ const Drive = (() => {
     el.innerHTML = on()
       ? '<p style="font-size:12px"><b>Google Drive: verbunden.</b> Dateien, Fotos und PDFs liegen im Drive-Ordner „Notizwerk“. <button type="button" class="ghost" data-g="off" style="padding:2px 8px">Trennen</button></p>'
         + `<p style="font-size:12px"><b>Bildqualität in Drive:</b> <select data-q style="font:inherit;padding:2px 4px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:inherit">${Object.entries(IMGQ).map(([k, q]) => `<option value="${k}"${k === imgQ() ? ' selected' : ''}>${q.label}</option>`).join('')}</select><br>Gilt für neu eingefügte Bilder auf diesem Gerät.</p>`
+        + `<p style="font-size:12px"><label><input type="checkbox" data-hw${state.ui.hw === false ? '' : ' checked'}> <b>Handschrift automatisch durchsuchbar machen</b></label><br>Dafür wird das Geschriebene als Bild kurz in dein Google Drive geladen, dort erkannt und das Bild wieder gelöscht. Gesperrte Abschnitte sind ausgenommen.</p>`
       : '<p style="font-size:12px"><b>Google Drive: nicht verbunden.</b> Verbinde es einmal – das gilt dann für alle deine Geräte. <button type="button" class="ghost" data-g="on" style="padding:2px 8px">Verbinden</button></p>';
     const sel = $('[data-q]', el); if (sel) sel.onchange = () => { state.ui.imgq = sel.value; save(); toast('Bildqualität: ' + IMGQ[sel.value].label); };
+    const hw = $('[data-hw]', el); if (hw) hw.onchange = () => { state.ui.hw = hw.checked; save(); };
     el.onclick = async e => {
       const b = e.target.closest('[data-g]'); if (!b) return;
       if (b.dataset.g === 'on') return connect();
-      if (!await confirmBox('Google Drive trennen?', 'Die Dateien bleiben in deinem Drive. Fotos und PDFs, die dort liegen, lassen sich danach aber nur noch auf Geräten öffnen, die sie schon geladen haben.', 'Trennen')) return;
+      if (!await confirmBox('Google Drive trennen?', 'Die Dateien bleiben in deinem Drive. Fotos und PDFs, die dort liegen, lassen sich danach aber nur noch auf Geräten öffnen, die sie schon geladen haben. Die automatische Sicherung hört auf.', 'Trennen')) return;
       try { await Sync.fn('gdrive', { action: 'disconnect' }); } catch (e) { console.warn(e); }
-      setOn(false); toast('Google Drive getrennt.');
+      setOn(false); localStorage.removeItem('nw:lastbackup'); toast('Google Drive getrennt.');
     };
   }
-  return { on, put, get, start, panel, token };
+  return { on, put, get, start, panel, token, upload, backups, read, trash, ocr };
 })();
+
+// ---------- Automatische Sicherung ----------
+// Einmal pro Woche landet der ganze Notizbestand als JSON-Datei im Drive-Ordner „Notizwerk“ (egal, welches Gerät gerade offen ist).
+// Die letzten KEEP Sicherungen bleiben, ältere wandern in den Drive-Papierkorb.
+const Backup = {
+  EVERY: 7 * 864e5, KEEP: 8, busy: false, next: 0,
+  async make() {
+    if (this.busy) throw new Error('Es läuft schon eine Sicherung.'); this.busy = true;
+    try {
+      const d = new Date(), p2 = n => String(n).padStart(2, '0');
+      const name = `Notizwerk-Sicherung ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}-${p2(d.getMinutes())}.json`;
+      if (!await Drive.token()) throw new Error('Google Drive ist nicht verbunden.');
+      await Drive.upload({ name, appProperties: { nw: 'backup' } }, new Blob([JSON.stringify(state)], { type: 'application/json' }));
+      localStorage.setItem('nw:lastbackup', Date.now());
+      for (const f of ((await Drive.backups()) || []).slice(this.KEEP)) await Drive.trash(f.id).catch(e => console.warn('Alte Sicherung:', e));
+    } finally { this.busy = false; }
+  },
+  async run() { // nur nach erfolgreichem Abgleich – sonst könnte ein frisches, noch leeres Gerät sichern
+    if (this.busy || Date.now() < this.next || !navigator.onLine || Sync.status !== 'ok') return;
+    if (!Drive.on()) {
+      if (localStorage.getItem('nw:lastbackup')) { this.next = Date.now() + 864e5; toast('Automatische Sicherung pausiert: Google Drive ist nicht mehr verbunden (☁ Synchron → Verbinden).'); }
+      return;
+    }
+    this.next = Date.now() + 36e5; // bei Fehlern in einer Stunde noch einmal
+    try {
+      const list = await Drive.backups(); if (!list) return;
+      if (list[0]) localStorage.setItem('nw:lastbackup', Date.parse(list[0].createdTime));
+      if (!list[0] || Date.now() - Date.parse(list[0].createdTime) >= this.EVERY) await this.make();
+    } catch (e) { console.warn('Automatische Sicherung:', e); }
+  },
+  async show() {
+    const box = h('<div class="modal"><h3>Automatische Sicherungen</h3><p>Einmal pro Woche werden alle Notizen in deinem Google Drive (Ordner „Notizwerk“) gesichert. Die letzten 8 Sicherungen bleiben erhalten.</p><div class="vers"><p>Wird geladen …</p></div><div class="row"><button class="ghost" data-now>Jetzt sichern</button><button class="primary" data-x>Fertig</button></div></div>');
+    const out = $('.vers', box), now = $('[data-now]', box); let list = [];
+    const draw = async () => {
+      try {
+        list = await Drive.backups();
+        if (!list) { now.disabled = true; out.innerHTML = '<p>Dafür muss Google Drive verbunden sein: oben auf ☁ tippen, anmelden und bei Google Drive „Verbinden“ wählen.</p>'; return; }
+        out.innerHTML = list.length ? list.map((f, i) => `<div class="tr"><div><b>${fmtDate(f.createdTime)}</b><small>${fmtSize(+f.size || 0)}</small></div><button class="ghost" data-i="${i}">Wiederherstellen</button></div>`).join('') : '<p>Noch keine Sicherung vorhanden.</p>';
+      } catch (e) { console.warn(e); out.innerHTML = '<p>Die Sicherungen konnten nicht geladen werden (Internet nötig).</p>'; }
+    };
+    box.addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if ('x' in b.dataset) return closeOverlay();
+      if ('now' in b.dataset) {
+        now.disabled = true; now.textContent = 'Sichert …';
+        try { await this.make(); toast('Alle Notizen gesichert.'); } catch (e) { toast('Sicherung fehlgeschlagen: ' + e.message); }
+        now.textContent = 'Jetzt sichern'; now.disabled = false; return draw();
+      }
+      const f = list[+b.dataset.i]; if (!f) return;
+      if (!await confirmBox('Sicherung wiederherstellen?', `Deine Notizen werden auf allen Geräten durch den Stand vom ${fmtDate(f.createdTime)} ersetzt. Der jetzige Stand wird vorher gesichert. Gemeinsame Notizbücher bleiben, wie sie sind.`, 'Wiederherstellen')) return;
+      const note = progress('Sicherung wird geladen …');
+      try {
+        const data = await Drive.read(f.id); if (!Array.isArray(data?.notebooks)) throw new Error('Die Datei ist beschädigt.');
+        await this.make(); // erst lesen, dann sichern: Das Aufräumen darf die gewählte Sicherung nicht vorher treffen
+        loadBackup(data, true);
+      } catch (e) { console.warn(e); toast('Nicht wiederhergestellt: ' + e.message); }
+      note.done();
+    });
+    openOverlay(box); draw();
+  }
+};
+setInterval(() => Backup.run(), 60e3); setTimeout(() => Backup.run(), 15e3);
+
+// ---------- Handschrift durchsuchbar machen ----------
+// Der erkannte Text liegt nur auf dem Gerät (IndexedDB "inktext": Seite → { k Prüfsumme der Striche, t Text }) und wird nur für die Suche benutzt.
+const Ink = {
+  map: {}, busy: false, next: 0, keys: new WeakMap(),
+  ready: DB.get('inktext').then(m => { if (m) Ink.map = m; }),
+  strokes: p => p.strokes.filter(s => !s.o && s.k !== 'poly'), // ohne Textmarker und Formen
+  key(p) {
+    const c = this.keys.get(p.strokes); if (c && c.n === p.strokes.length) return c.k;
+    let x = 7, n = 0; for (const s of this.strokes(p)) { n++; for (const v of s.p) x = (Math.imul(x, 31) + Math.round(v * 10)) | 0; }
+    const k = n ? n + '.' + x : ''; this.keys.set(p.strokes, { n: p.strokes.length, k }); return k;
+  },
+  text(p) { return p.strokes.length ? this.map[p.id]?.t || '' : ''; },
+  images(p) { // schwarze Schrift auf Weiß, lange Seiten in überlappenden Stücken
+    const list = this.strokes(p).map(s => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < s.p.length; i += 2) { a = Math.min(a, s.p[i]); c = Math.max(c, s.p[i]); b = Math.min(b, s.p[i + 1]); d = Math.max(d, s.p[i + 1]); } return { s, a, b, c, d }; });
+    if (!list.length) return [];
+    const x0 = Math.min(...list.map(l => l.a)) - 20, x1 = Math.max(...list.map(l => l.c)) + 20, y0 = Math.min(...list.map(l => l.b)) - 20, y1 = Math.max(...list.map(l => l.d)) + 20;
+    const z = Math.min(2, 3600 / (x1 - x0)), H = 1500, out = [];
+    for (let y = y0; y < y1; y += H - 100) {
+      const part = list.filter(l => l.d >= y && l.b <= y + H);
+      if (part.length) out.push(() => {
+        const c = document.createElement('canvas'); c.width = Math.ceil((x1 - x0) * z); c.height = Math.ceil(Math.min(H, Math.max(60, y1 - y)) * z);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(z, z); g.translate(-x0, -y); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#000';
+        for (const { s } of part) { g.lineWidth = Math.max(1.5, Math.min(4, s.w)); g.stroke(new Path2D(pathD(s.p))); }
+        return new Promise(r => c.toBlob(b => { c.width = c.height = 0; r(b); }, 'image/png'));
+      });
+      if (y + H >= y1) break;
+    }
+    return out;
+  },
+  async read(p, recognize) { // recognize(blob) → Text oder null (nicht verfügbar)
+    const k = this.key(p), parts = [];
+    for (const make of this.images(p)) { const t = await recognize(await make()); if (t == null) return null; parts.push(t); }
+    const t = parts.join(' ').replace(/\uFEFF|_{4,}/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20000);
+    this.map[p.id] = { k, t }; await DB.set('inktext', this.map); return t;
+  },
+  async run() { // im Hintergrund, nur mit Google Drive und erst, wenn eine Seite eine Minute ruht
+    if (this.busy || Date.now() < this.next || !Drive.on() || !navigator.onLine || document.hidden || state.ui.hw === false || Sync.status !== 'ok') return;
+    this.busy = true;
+    try {
+      await this.ready; let n = 0; const alive = new Set(), todo = [];
+      for (const { sec, page } of allPages()) { alive.add(page.id); if (!sec.lock && this.key(page) && this.map[page.id]?.k !== this.key(page) && Date.now() - page.updated > 60e3) todo.push(page); }
+      for (const id of Object.keys(this.map)) if (!alive.has(id)) delete this.map[id];
+      for (const p of todo) { if (n++ >= 5 || await this.read(p, b => Drive.ocr(b)) === null) break; }
+    } catch (e) { console.warn('Handschrifterkennung:', e); this.next = Date.now() + 30 * 60e3; }
+    this.busy = false;
+  }
+};
+setInterval(() => Ink.run(), 60e3); setTimeout(() => Ink.run(), 20e3);
+
 // Ablage: Google Drive, wenn verbunden – sonst der Supabase-Speicher (bis 50 MB je Datei).
 const Store = {
   async put(id, blob, name, book) {
@@ -628,6 +765,7 @@ Object.assign(ACT, {
     { label: 'Frühere Versionen dieser Seite …', fn: () => Versions.show() },
     { label: `Papierkorb (${state.trash.length})`, fn: showTrash },
     '-',
+    { label: 'Automatische Sicherungen …', fn: () => Backup.show() },
     { label: 'Backup speichern (alle Notizen)', fn: () => download(`notizwerk-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(state), 'application/json') },
     { label: 'Backup laden …', fn: () => $('#jsonFile').click() },
     '-',

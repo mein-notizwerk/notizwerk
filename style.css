@@ -305,8 +305,8 @@ body.readonly #addSec,body.readonly #addPage,body.readonly .rb[data-rb=start],bo
 #player{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:110;background:var(--paper);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:8px 10px;display:flex;align-items:center;gap:8px;max-width:94vw}
 #player audio{width:min(420px,70vw)}
 .vers{max-height:55vh;overflow:auto;display:flex;flex-direction:column;gap:4px}
-.vers .tr{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--bg)}
-.vers .tr div{flex:1;min-width:0}
+.vers .tr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--bg)}
+.vers .tr div{flex:1 1 130px;min-width:0}
 .vers .tr small{color:var(--mut);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modal .clip{display:inline-block;padding:7px 14px;border-radius:8px;background:var(--acc-soft);color:var(--acc);text-decoration:none;font-weight:600;align-self:flex-start}
 

@@ -14,6 +14,8 @@
 <li><b>Auf dem Gerät:</b> Notizen, Zeichnungen und Anhänge liegen im Speicher des Browsers.</li>
 <li><b>Synchronisation (Supabase):</b> Wer sich anmeldet, dessen Notizen werden in einer Datenbank bei Supabase (Rechenzentrum Frankfurt) gespeichert. Jedes Konto sieht nur die eigenen Daten.</li>
 <li><b>Google Drive (freiwillig):</b> Wird Google Drive verbunden, legt Notizwerk Dateien, Fotos, PDFs und Tonaufnahmen in einem Ordner „Notizwerk“ im eigenen Drive ab. Notizwerk nutzt dafür nur die Berechtigung <code>drive.file</code> und kann damit ausschließlich Dateien sehen und ändern, die es selbst angelegt hat. Das dafür nötige Zugriffstoken wird geschützt bei Supabase gespeichert und nur verwendet, um diese Dateien zu speichern und zu laden.</li>
+<li><b>Automatische Sicherung:</b> Ist Google Drive verbunden, wird einmal pro Woche eine Kopie aller Notizen (auch gesperrter Abschnitte) im selben Drive-Ordner abgelegt. Die letzten 8 Sicherungen bleiben erhalten.</li>
+<li><b>Handschrifterkennung:</b> Ist Google Drive verbunden, wird Handgeschriebenes als Bild kurz in das eigene Drive geladen, dort von Google in Text umgewandelt und danach gelöscht. Der erkannte Text bleibt auf dem Gerät und dient nur der Suche. Gesperrte Abschnitte sind ausgenommen. Abschaltbar unter ☁ Synchron.</li>
 </ul>
 <h2>Google-Nutzerdaten</h2>
 <p>Daten aus Google Drive werden ausschließlich innerhalb der App angezeigt. Sie werden nicht an Dritte übermittelt, nicht für Werbung genutzt und nicht von Menschen gelesen. Die Verwendung entspricht der <a href="https://developers.google.com/terms/api-services-user-data-policy">Richtlinie zu Nutzerdaten für Google API-Dienste</a> einschließlich der Anforderungen zur eingeschränkten Nutzung.</p>
