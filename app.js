@@ -1303,8 +1303,8 @@ function exportMd() {
 $('#jsonFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   let data; try { data = JSON.parse(await f.text()); if (!Array.isArray(data.notebooks)) throw 0; } catch { return toast('Das ist keine gültige Notizwerk-Backup-Datei.'); }
-  if (!await confirmBox('Backup laden?', 'Alle aktuellen Notizen werden durch den Inhalt des Backups ersetzt.', 'Ersetzen')) return;
-  loadBackup(data);
+  if (!await confirmBox('Backup laden?', 'Alle aktuellen Notizen werden durch den Inhalt des Backups ersetzt. Gemeinsame Notizbücher bleiben, wie sie sind.', 'Ersetzen')) return;
+  loadBackup(data, true);
 };
 // keepShared: gemeinsame Notizbücher nicht zurückdrehen – sonst verlören auch die anderen Mitglieder ihren neueren Stand
 function loadBackup(data, keepShared) {

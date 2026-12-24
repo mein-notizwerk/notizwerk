@@ -30,7 +30,16 @@ const Share = (() => {
   const setMyName = n => { try { localStorage.setItem('nw:name', n); } catch { } };
   const canEdit = nb => nb?.shared && nb.shared.role !== 'read';
   const B = id => meta.books[id] ||= { cursor: null, rev: 0, struct: null, revs: {} };
-  const saveMeta = () => DB.set('share', meta);
+  const saveMeta = () => DB.set('share', { ...meta, dirty: [...dirty], structDirty: [...structDirty] });
+  // Stand einmal laden, bevor je gespeichert wird. Die Merker für eigene Änderungen gehören dazu:
+  // Sonst ginge offline Geschriebenes nach einem Neuladen nie an die anderen.
+  let metaLoad = null;
+  const loadMeta = () => metaLoad ||= DB.get('share').catch(() => null).then(m => {
+    meta = Object.assign({ books: {} }, m || {});
+    for (const id of meta.dirty || []) dirty.add(id);
+    for (const id of meta.structDirty || []) structDirty.add(id);
+  });
+  const mark = (set, id) => { if (set.has(id)) return; set.add(id); loadMeta().then(saveMeta).catch(e => console.warn('Teilen:', e)); };
   const api = (path, opt) => Sync.call(path, opt);
   const rpc = (name, body) => api('/rest/v1/rpc/' + name, { method: 'POST', body });
 
@@ -179,7 +188,7 @@ const Share = (() => {
     buildBook(nb, target, pool);
     if (key(structOf(nb)) !== before || changedPages.size) Hist.reset();
     sentStruct.set(nb.id, key(structOf(nb)));
-    if (!canEdit(nb)) { dirty.clear(); structDirty.delete(nb.id); return; }
+    if (!canEdit(nb)) { for (const id of pool.keys()) dirty.delete(id); structDirty.delete(nb.id); return; } // nur die Merker dieses Buchs
     // 3) eigene Seiten speichern (nur wenn niemand dazwischen gespeichert hat; sonst nächste Runde zusammenführen)
     const ids = new Set([...pool.keys()].filter(id => dirty.has(id) || !(id in b.revs)));
     const items = [];
@@ -212,7 +221,7 @@ const Share = (() => {
       if (!nb) {
         const local = state.notebooks.find(n => n.id === id); // gerade selbst geteilt
         nb = local || { id, name: 'Geteiltes Notizbuch', color: COLORS[4], sections: [] };
-        if (!local) state.notebooks.push(nb);
+        if (!local) { delete meta.books[id]; state.notebooks.push(nb); } // Buch fehlt hier: alles neu holen, fehlende Seiten nicht als gelöscht melden
       }
       nb.shared = { role: r.role };
       if (r.name && !myName()) setMyName(r.name);
@@ -225,8 +234,8 @@ const Share = (() => {
   }
   function dropBook(nb, msg) {
     chans.get(nb.id)?.leave(); chans.delete(nb.id); presence.delete(nb.id);
-    for (const s of nb.sections) for (const p of s.pages) DB.set(baseKey(p.id), null).catch(() => { });
-    delete meta.books[nb.id];
+    for (const s of nb.sections) for (const p of s.pages) { dirty.delete(p.id); DB.set(baseKey(p.id), null).catch(() => { }); }
+    structDirty.delete(nb.id); delete meta.books[nb.id];
     state.notebooks = state.notebooks.filter(n => n !== nb); ensure();
     if (state.ui.nb === nb.id) selectNotebook(state.notebooks[0].id); else renderNav();
     save(); saveMeta(); if (msg) toast(msg);
@@ -348,7 +357,7 @@ const Share = (() => {
     const cur = strip(p), prev = sent.get(p.id), d = diffPage(prev, cur);
     if (d && ch?.joined) { ch.bcast('op', { u: me?.id, dv: DEV, k: prev ? 'pd' : 'new', p: p.id, d, at: Date.now() }); sent.set(p.id, clone(cur)); }
     const st = key(structOf(nb));
-    if (sentStruct.get(nb.id) !== st) { if (ch?.joined) ch.bcast('op', { u: me?.id, dv: DEV, k: 'st' }); sentStruct.set(nb.id, st); structDirty.add(nb.id); }
+    if (sentStruct.get(nb.id) !== st) { if (ch?.joined) ch.bcast('op', { u: me?.id, dv: DEV, k: 'st' }); sentStruct.set(nb.id, st); mark(structDirty, nb.id); }
   }
   const syncSoon = ms => { clearTimeout(pushT); pushT = setTimeout(syncAll, ms); };
 
@@ -488,7 +497,7 @@ const Share = (() => {
     if (applying) return;
     const nb = curBook(); if (!nb) return;
     if (!canEdit(nb)) return;
-    dirty.add(pageOf().id);
+    mark(dirty, pageOf().id);
     clearTimeout(liveT); liveT = setTimeout(sendLive, LIVE_DELAY);
     syncSoon(PUSH_DELAY);
   }
@@ -511,7 +520,7 @@ const Share = (() => {
   function bookFolder() { const nb = curBook(); return nb ? nb.id : null; }
   async function start() {
     if (started) return; started = true;
-    meta = Object.assign({ books: {} }, await DB.get('share').catch(() => null) || {});
+    await loadMeta();
     const m = location.hash.match(/^#join=([a-z0-9]+)/i);
     if (m) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => join(m[1]), 600); }
     syncAll();
